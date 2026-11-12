@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "399394601820",
+    "firebase_url": "https://sb-messmate-523be-default-rtdb.firebaseio.com",
+    "project_id": "sb-messmate-523be",
+    "storage_bucket": "sb-messmate-523be.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:399394601820:android:28db6fe2ac4bef360ddf99",
+        "android_client_info": {
+          "package_name": "com.sb.messmate"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "399394601820-s0ukj9d7cicl8qo7a6132p9279s6vcig.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyASDmZF_CzSRaVjxr2EnGpqtAHSrew6EFw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "399394601820-s0ukj9d7cicl8qo7a6132p9279s6vcig.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

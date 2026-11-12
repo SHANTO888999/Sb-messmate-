@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">sb-messmate</string>
+    <string name="firestore_database_id">(default)</string>
+</resources>

@@ -1,0 +1,26 @@
+{
+  "name": "sb-messmate-backend-functions",
+  "version": "1.0.0",
+  "description": "Production Firebase Cloud Functions backend for SB-MESSMATE Smart Mess Management Platform",
+  "main": "index.js",
+  "scripts": {
+    "serve": "firebase emulators:start --only functions",
+    "shell": "firebase functions:shell",
+    "start": "npm run shell",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.3.0",
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.1",
+    "nodemailer": "^6.9.16",
+    "resend": "^4.0.1"
+  },
+  "private": true
+}

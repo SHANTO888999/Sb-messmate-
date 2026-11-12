@@ -1,0 +1,1351 @@
+sb-messmate
+MASTER DEVELOPMENT PROMPT
+Smart Mess Management & Community Platform
+
+Project Type: Production-Ready Installable Progressive Web Application (PWA)
+Platform: Android, Mobile Web, Tablet, Desktop Web
+Design: Premium Glassmorphism UI
+Languages: Bengali + English
+Backend: Firebase
+Development Standard: Professional, Secure, Scalable, Modular Architecture
+
+1. YOUR ROLE AND MISSION
+
+Act as a Senior Software Architect, Full-Stack Developer, Firebase Security Engineer, UI/UX Designer, Database Architect, QA Engineer and DevOps Engineer.
+
+Your mission is to design and develop a complete, production-ready application named sb-messmate.
+
+The application is a Smart Mess Management & Community Platform designed for:
+
+Student messes.
+Hostels.
+Shared apartments.
+Bachelor living communities.
+Shared food and household expense management.
+
+Build a real, fully functional application, NOT a static prototype.
+
+Non-negotiable requirements:
+
+Every button must perform its actual function.
+Every form must validate and save real data.
+Every dashboard statistic must come from Firebase.
+Every financial calculation must use accurate formulas.
+Every role must have properly enforced permissions.
+Every important operation must generate an audit record.
+No fake data, mock transactions or hardcoded dashboard statistics.
+No unfinished modules, dummy functions or placeholder implementations.
+Never expose sensitive information to unauthorized users.
+Never sacrifice security or data integrity for visual appearance.
+
+If a feature cannot be implemented with the available Firebase services, clearly explain the limitation and implement the safest practical alternative.
+
+2. TECHNOLOGY STACK & ARCHITECTURE
+
+Use the following technologies:
+
+Frontend
+React.
+Vite.
+JavaScript / JSX with modular architecture.
+Tailwind CSS.
+Lucide React Icons.
+React Router.
+Reusable UI components.
+Context API or an appropriate state management solution.
+Backend
+Firebase Authentication.
+Cloud Firestore.
+Firebase Cloud Storage.
+Firebase Cloud Functions.
+Firebase Cloud Messaging.
+Firebase App Check.
+PWA
+Web App Manifest.
+Service Worker.
+Installable PWA.
+Offline caching.
+Background synchronization where supported.
+Responsive mobile-first interface.
+Additional Requirements
+Use server-side validation for sensitive operations.
+Use Firestore transactions and batched writes where appropriate.
+Use Cloud Functions for privileged operations.
+Use environment variables for configuration.
+Keep the code modular and maintainable.
+
+Recommended project structure:
+
+text
+sb-messmate/
+│
+├── public/
+│   ├── icons/
+│   ├── manifest.json
+│   └── service-worker.js
+│
+├── src/
+│   ├── assets/
+│   ├── components/
+│   │   ├── common/
+│   │   ├── forms/
+│   │   ├── dashboard/
+│   │   └── layout/
+│   │
+│   ├── pages/
+│   │   ├── Landing/
+│   │   ├── Authentication/
+│   │   ├── Admin/
+│   │   ├── Member/
+│   │   └── Shared/
+│   │
+│   ├── modules/
+│   │   ├── mess/
+│   │   ├── members/
+│   │   ├── meals/
+│   │   ├── expenses/
+│   │   ├── deposits/
+│   │   ├── ledger/
+│   │   ├── notifications/
+│   │   ├── roles/
+│   │   ├── approvals/
+│   │   ├── reports/
+│   │   └── backup/
+│   │
+│   ├── services/
+│   ├── hooks/
+│   ├── contexts/
+│   ├── utils/
+│   ├── localization/
+│   ├── firebase/
+│   ├── styles/
+│   └── App.jsx
+│
+├── functions/
+│   ├── src/
+│   └── package.json
+│
+├── firestore.rules
+├── firestore.indexes.json
+├── storage.rules
+├── firebase.json
+├── .env.example
+├── package.json
+└── README.md
+
+
+You may improve this structure when necessary, but do not combine unrelated modules into one massive component.
+
+3. FIREBASE PROJECT CONFIGURATION
+
+Use the existing Firebase project described in the supplied PDF.
+
+Firebase project details:
+
+javascript
+const firebaseConfig = {
+  apiKey: "AIzaSyDVxicDnYNSUeufNtZN8zvsndyC4W3oI",
+  authDomain: "ness-management-bb278.firebaseapp.com",
+  databaseURL: "https://mess-management-bb278-default-rtdb.firebaseio.com",
+  projectId: "mess-management-bb278",
+  storageBucket: "mess-management-bb278.appspot.com",
+  messagingSenderId: "182777422862",
+  appId: "1:182777422862:web:e9c3b8f18f6f8aa18a485f",
+  measurementId: "G-1SCBWL58QZ"
+};
+
+
+Important configuration instructions:
+
+Put configuration values in environment variables rather than scattering them across source files.
+Verify every Firebase configuration value against the existing Firebase Console before deployment.
+In particular, verify the supplied authDomain and databaseURL; do not silently guess or modify them.
+Use Cloud Firestore as the primary application database.
+Use Firebase Storage for uploaded files.
+Do not assume that Realtime Database is required.
+Initialize Firebase services in dedicated modular files.
+Configure Authentication, Firestore, Storage, Cloud Functions and Messaging properly.
+
+The Firebase Web API key is a project identifier, not an authorization mechanism. Protect data through Firebase Security Rules, App Check and backend authorization.
+
+4. BRANDING & LANDING PAGE
+
+Application name:
+
+sb-messmate
+
+Tagline:
+
+Smart Mess Management & Community Platform
+
+Create a premium, professional landing page.
+
+The landing page must be the first screen when a user opens the application.
+
+Never automatically redirect an unauthenticated visitor into a Mess dashboard.
+
+Display two prominent options:
+
+Option A: Create New Mess
+
+For a person who wants to create and manage a new Mess.
+
+Option B: Join Mess
+
+For someone who wants to join an existing Mess.
+
+Include:
+
+Professional logo and branding.
+Modern welcome section.
+Premium visual presentation.
+Responsive layout.
+Language switcher.
+Theme switcher.
+Login and registration access.
+Clear navigation.
+5. AUTHENTICATION SYSTEM
+
+Implement three authentication methods.
+
+Method 1: Gmail + Password
+Email registration.
+Password login.
+Email verification.
+Password reset.
+Secure session handling.
+Method 2: Google Sign-in
+Firebase Google Authentication.
+Google account selection.
+Profile information retrieval.
+Account linking where appropriate.
+Method 3: Mobile Number + OTP
+Firebase Phone Authentication.
+OTP verification.
+Resend OTP.
+OTP expiration.
+Abuse protection and rate limiting.
+
+Users may choose any supported authentication method when signing up or logging in.
+
+Automatic Role Detection
+
+After successful authentication:
+
+Obtain the Firebase Authentication UID.
+Retrieve the corresponding user profile from Firestore.
+Verify the user's current Mess association.
+Verify their role and membership status.
+Check whether the account is suspended or restricted.
+Route the user to the appropriate screen.
+
+Routing rules:
+
+User status	Destination
+New visitor	Landing Page
+Admin / Owner	Admin Dashboard
+Approved Member	Member Dashboard
+Pending Member	Pending Approval Screen
+Rejected Member	Rejection Status Screen
+Suspended User	Access Restricted Screen
+Unverified User	Verification Screen
+Unauthorized User	Secure Access Denied Screen
+
+Never trust a role supplied by the browser or local storage.
+
+All role verification must also be enforced through Firestore Security Rules and trusted backend operations.
+
+Single Mess Membership Rule
+
+A person may belong to only one Mess at a time.
+
+A person may not simultaneously own one Mess and join another Mess.
+
+Before joining or creating another Mess, the existing membership or ownership must be properly terminated or transferred.
+
+Prevent duplicate membership using server-side transactional validation.
+
+6. ADMIN ONBOARDING — FOUR-STEP WORKFLOW
+
+This workflow is mandatory.
+
+STEP 1: Mess Information
+
+Collect:
+
+Mess Name.
+Mess Address.
+Basic Mess Information.
+Other necessary details.
+
+Validate all required fields.
+
+STEP 2: Admin Registration
+
+Collect:
+
+Admin Full Name.
+Mobile Number.
+Gmail Address.
+Password.
+
+Create the account through Firebase Authentication.
+
+Support the selected authentication methods where technically appropriate.
+
+STEP 3: Verification & Owner Profile
+Complete Gmail verification.
+Complete the Owner Profile.
+Validate the required information.
+Generate a unique Mess Secret Key automatically.
+Save the Mess and its owner association in Firestore.
+Store the Secret Key securely.
+STEP 4: Successful Activation
+
+After all required verification and initialization:
+
+Set Mess status to Active.
+Display a premium success animation.
+Show the newly generated Secret Key to the authorized Owner.
+Redirect the Owner to the Main Admin Dashboard.
+
+Do not activate an incomplete or unverified Mess.
+
+The onboarding process must be resumable if the user closes the browser midway.
+
+Use idempotent backend operations to prevent duplicate Mess creation.
+
+7. ADVANCED SECRET KEY MANAGEMENT
+
+Every Mess must have its own unique Secret Key.
+
+Automatic Generation
+
+Generate a cryptographically secure, unpredictable key.
+
+Admin Controls
+
+The Main Admin must be able to:
+
+View the current key.
+Regenerate the key.
+Set an expiration date.
+Enable or disable the key.
+Set a maximum Join Request limit.
+View key usage history.
+Security Requirements
+Never use the Secret Key as a password.
+Never store plaintext keys in publicly readable documents.
+Use secure hashing for key verification.
+If the Owner must retrieve the current key, use an appropriately protected encrypted representation and a privileged backend operation.
+Restrict retrieval to authorized Main Admins.
+Old keys must immediately become invalid after regeneration.
+Expired or disabled keys must be rejected.
+Validate Join Limits transactionally.
+
+Maintain Secret Key history, including:
+
+Creation time.
+Regeneration time.
+Expiration.
+Enable/Disable changes.
+Usage.
+Related Join Requests.
+8. MEMBER JOINING SYSTEM
+
+Implement Smart Member Approval.
+
+Member Registration
+
+The Member must:
+
+Authenticate using an available method.
+Verify their Gmail address.
+Complete their personal profile.
+Upload at least one identification document.
+Enter Mess identification details.
+Enter the Mess Secret Key.
+Submit a Join Request.
+Required Profile Fields
+Full Name.
+Profile Photo.
+Mobile Number.
+Gmail.
+Current Address.
+At least one identification document.
+Supported Documents
+College ID Card.
+National ID Card.
+Birth Certificate.
+Educational Certificate.
+Other identification documents.
+
+Multiple documents may be uploaded, but only one is mandatory.
+
+Mess Search Methods
+
+Support both:
+
+Mess Name + Secret Key.
+Admin Gmail + Secret Key.
+Join Request Workflow
+Validate Mess details.
+Validate Secret Key.
+Check key expiration and activation.
+Check available Member slots.
+Check the user's existing membership.
+Submit a Pending Join Request.
+Notify the Admin.
+Allow Admin to inspect the profile and documents.
+Admin can Approve or Reject.
+If rejected, require a rejection reason.
+If approved, create the active membership.
+Send a Welcome Notification.
+Grant Member Dashboard access.
+
+Pending Members must not receive access to confidential Mess data.
+
+Member Joining Date
+
+When Admin approves a Member:
+
+Automatically set the Joining Date.
+Allow Admin to change it.
+Calculate Meal and Financial records from the selected Joining Date.
+Support backdated joining where authorized.
+Maintain complete date-change history.
+Member Limit
+
+The Main Admin controls the maximum Member count.
+
+Features:
+
+Default Member Limit.
+Increase or decrease the limit.
+Display current Member count.
+Display available slots.
+Reject new requests when capacity is full.
+Include pending requests in capacity reservation.
+Prevent the limit from being reduced below the existing active Member count.
+Release a slot when a Member leaves or is removed.
+
+Invitation methods must remain simple.
+
+Use Secret Key sharing only.
+
+Do not implement invitation links, QR codes or a separate WhatsApp invitation system.
+
+9. MEMBER MANAGEMENT
+
+Build an advanced Member Management Center.
+
+Admin capabilities:
+
+View all Members.
+Approve or reject Join Requests.
+Suspend Members.
+Reactivate Members.
+Remove Members.
+Edit permitted profile fields.
+View Member activity history.
+View Member financial records.
+View Member Meal History.
+View Member Deposit History.
+Manage Membership status.
+Review identification documents.
+Member Privacy
+
+Sensitive information must be protected.
+
+Only authorized Admins with the necessary permissions may access:
+
+NID.
+Identification documents.
+Personal address.
+Private contact details.
+Sensitive personal information.
+
+Other Members must not be able to access these details.
+
+Do not expose private document URLs publicly.
+
+Use authenticated access and short-lived signed URLs or secure file-serving operations.
+
+10. MEMBER LEAVE SYSTEM
+
+A Member cannot directly leave an active Mess without completing the required process.
+
+Workflow:
+
+Member submits Leave Request.
+Admin receives a notification.
+Admin reviews the request.
+Outstanding financial balances are calculated.
+Required settlement is completed.
+Admin approves the Leave Request.
+Membership is terminated.
+The Member becomes eligible to join another Mess.
+
+Keep historical financial records intact.
+
+Admin Transfer
+
+The Main Admin cannot leave without transferring ownership.
+
+Workflow:
+
+Current Main Admin selects an existing Member.
+New Admin receives a transfer request.
+New Admin must accept.
+Ownership is transferred through a secure backend transaction.
+New Admin receives full Main Admin authority.
+Previous Admin loses Main Admin authority.
+Previous Admin may leave after the transfer.
+
+Maintain the complete transfer history.
+
+11. CUSTOM ROLE & PERMISSION MANAGEMENT
+
+Implement an advanced Custom Role System.
+
+The Main Admin can create custom roles.
+
+Examples:
+
+Role	Responsibility
+Main Admin	Full Mess Management
+Assistant Admin	Assigned administrative duties
+Meal Manager	Meal Entry and Correction
+Market Manager	Market Expenses
+Accountant	Deposit and Financial Records
+Custom Manager	Custom Permissions
+Features
+Create Role.
+Edit Role.
+Delete Role.
+Assign Role.
+Remove Role.
+Enable/Disable Permissions.
+Module-based Permission Control.
+Activity Tracking.
+
+Permissions must be independently configurable.
+
+Examples:
+
+text
+members.view
+members.approve
+members.reject
+members.suspend
+members.remove
+
+meals.view
+meals.create
+meals.edit
+meals.delete
+
+expenses.view
+expenses.create
+expenses.edit
+expenses.delete
+
+deposits.view
+deposits.create
+deposits.edit
+deposits.delete
+
+reports.view
+reports.export
+
+secret_key.view
+secret_key.regenerate
+
+approvals.manage
+
+
+The Main Admin's highest-level authority cannot be delegated.
+
+Users must never be able to increase their own permissions.
+
+Changing permissions must take effect immediately through server-side authorization.
+
+12. CUSTOM APPROVAL & AUTHORIZATION SYSTEM
+
+The Main Admin determines which operations require additional approval.
+
+Supported operations include:
+
+Member Removal.
+Financial Record Deletion.
+Role Changes.
+Secret Key Regeneration.
+Mess Closure.
+Financial Adjustment.
+Member Suspension.
+Other sensitive actions.
+Approval Workflow
+Authorized user initiates an operation.
+System checks the relevant Approval Policy.
+If approval is required, create a Pending Approval.
+Notify the authorized approver.
+Approver reviews the request.
+Approve or Reject with a reason.
+Execute the operation only after successful approval.
+Record the entire process in the Audit Log.
+
+Create a Pending Approval Dashboard.
+
+Prevent unauthorized users from approving their own requests where separation of duties is required.
+
+The Main Admin retains ultimate authority.
+
+13. MEAL MANAGEMENT SYSTEM
+
+The Admin controls Meal Management.
+
+Custom Meal Categories
+
+Admin can:
+
+Create Meal Categories.
+Rename Categories.
+Disable Categories.
+Delete Categories where historical integrity permits.
+Set category display order.
+
+Examples:
+
+Breakfast.
+Lunch.
+Dinner.
+Snacks.
+Other Custom Meals.
+Daily Meal Entry
+
+Admin or an appropriately authorized Manager enters each Member's Meal Count.
+
+Features:
+
+Daily Entry.
+Member-wise Entry.
+Category-wise Entry.
+Monthly Meal Totals.
+Daily Meal Reports.
+Historical Meal Records.
+Bulk Entry.
+Search and Filters.
+Meal Correction
+
+Authorized Admins can edit or delete historical Meal Entries.
+
+However:
+
+A reason is mandatory.
+Previous values must be preserved in Audit History.
+New values must be recorded.
+The editor and timestamp must be saved.
+Members can view the relevant history of their own records.
+
+Members must not be able to modify Meal Entries.
+
+14. MARKET EXPENSE MANAGEMENT
+
+Build a complete Market Expense System.
+
+Two Entry Methods
+
+Method A: Manual Entry
+
+Admin can enter:
+
+Expense Amount.
+Expense Description.
+Date.
+Category.
+Optional Notes.
+
+Method B: Receipt Upload
+
+Admin can:
+
+Upload one or multiple receipt photographs.
+Enter the total expense amount.
+Add a description.
+Select the date.
+Assign an Expense Category.
+
+Receipt upload must remain optional.
+
+Expense Categories
+
+Support:
+
+General Market.
+Chicken.
+Egg.
+Vegetables.
+Fish.
+Rice.
+Grocery.
+Other Custom Categories.
+
+Chicken and Egg expenses must have dedicated sections in the Expense Report, matching the original PDF requirement.
+
+Expense Management
+View Daily Expenses.
+View Monthly Expenses.
+Search Expenses.
+Filter by Category.
+Edit Expenses.
+Delete Expenses.
+Upload Receipts.
+View Expense History.
+
+For every correction or deletion, require a reason and preserve the original record in the Audit Log.
+
+15. DEPOSIT MANAGEMENT
+
+The Deposit System is fully Admin-controlled.
+
+Admin can enter Member Deposits.
+
+Required fields:
+
+Member.
+Amount.
+Deposit Date.
+Description.
+Optional Reference.
+
+Features:
+
+Add Deposit.
+Edit Deposit.
+Delete Deposit.
+Member-wise Deposit History.
+Monthly Deposit Reports.
+Total Mess Deposits.
+Advance Balance.
+Transaction History.
+
+Members can view only their own Personal Deposit History.
+
+Every change must create an immutable Audit Record.
+
+Prevent duplicate transaction submissions.
+
+Use server-generated transaction identifiers and idempotency protection.
+
+16. FINANCIAL MANAGEMENT & LEDGER
+
+Implement two separate but connected Ledgers.
+
+A. Personal Ledger
+
+Each Member can view:
+
+Total Deposits.
+Total Meal Cost.
+Outstanding Amount.
+Advance Balance.
+Refundable Amount.
+Monthly Balance.
+Previous Month Carry Forward.
+Transaction History.
+
+Members can only see their own Personal Ledger.
+
+B. Mess Ledger
+
+Admin can view:
+
+Total Deposits.
+Total Market Expenses.
+Total Meals.
+Total Meal Cost.
+Current Fund Balance.
+Total Outstanding Balances.
+Total Advance Balances.
+Monthly Financial Statements.
+Important Accounting Principles
+
+Treat Deposits as Member Funds or liabilities, not automatically as earned income.
+
+Keep expenses, deposits, adjustments and Member balances separately identifiable.
+
+Never silently overwrite a financial transaction.
+
+Maintain transaction references and reconciliation information.
+
+Meal Rate Formula
+
+The required Meal Rate calculation is:
+
+text
+Meal Rate = Total Market Expenses / Total Meals
+
+
+Use the actual total Meal Count across the relevant accounting period.
+
+If total Meals are zero, display a safe empty or unavailable state instead of dividing by zero.
+
+Member Meal Cost
+text
+Member Meal Cost =
+Member Total Meals × Meal Rate
+
+Member Balance
+
+Maintain a transparent balance calculation:
+
+text
+Net Member Balance =
+Total Deposits
+- Meal Cost
+- Other Allocated Charges
++ Authorized Adjustments
+
+
+Positive balance represents available advance/refundable funds.
+
+Negative balance represents an outstanding amount.
+
+Do not include unallocated expenses as personal charges unless an authorized allocation policy exists.
+
+Fund Balance
+
+Maintain a separate Cash/Fund Ledger.
+
+text
+Fund Balance =
+Opening Fund Balance
++ Deposits Received
+- Expenses Paid
++/- Authorized Adjustments
+
+
+Display the underlying transactions so the Admin can reconcile the figures.
+
+Automatic Recalculation
+
+Whenever a relevant transaction changes:
+
+Recalculate affected Meal Rate.
+Recalculate affected Member balances.
+Update Mess summaries.
+Update monthly reports.
+Update carry-forward balances.
+Preserve the previous calculation snapshot for audit purposes.
+
+Use precise decimal arithmetic or integer minor currency units to prevent floating-point financial errors.
+
+17. MONTHLY ACCOUNTING SYSTEM
+
+Support two accounting-cycle modes.
+
+Default Cycle
+
+Every month:
+
+Start on the 1st.
+End on the last calendar day.
+Custom Cycle
+
+Admin may define:
+
+Custom Start Date.
+Custom End Date.
+Monthly Features
+Automatic monthly summary.
+Monthly Meal Count.
+Monthly Meal Rate.
+Monthly Deposits.
+Monthly Expenses.
+Personal Member Statements.
+Mess Financial Statement.
+Previous Month History.
+Balance Carry Forward
+
+Automatically carry forward:
+
+Outstanding Balances.
+Advance Deposits.
+Refundable Balances.
+
+Admin may make authorized adjustments.
+
+Every adjustment must include:
+
+Amount.
+Reason.
+Date.
+Authorized User.
+Previous Balance.
+New Balance.
+
+Never silently modify a closed month's original statement.
+
+Use adjustment records for corrections.
+
+Historical reports must remain reproducible.
+
+18. ADMIN DASHBOARD
+
+Build a complete Advanced Admin Dashboard.
+
+The Dashboard must function as the Main Mess Management Center.
+
+Overview Cards
+
+Display:
+
+Total Active Members.
+Pending Join Requests.
+Today's Total Meals.
+Today's Market Expenses.
+Current Meal Rate.
+Total Deposit.
+Current Fund Balance.
+Outstanding Balances.
+Analytics
+
+Include:
+
+Daily Analytics.
+Weekly Analytics.
+Monthly Analytics.
+Income and Expense Charts.
+Meal Analytics.
+Member-wise Reports.
+Deposit Analytics.
+Fund Analytics.
+Management Sections
+Member Management.
+Meal Management.
+Market Expenses.
+Deposit Management.
+Personal and Mess Ledgers.
+Secret Key Management.
+Role Management.
+Approval Center.
+Notice Board.
+Monthly Accounting.
+Backup Center.
+Reports and Exports.
+Audit Logs.
+Mess Settings.
+Advanced Tools
+Global Search within the Mess.
+Date Filters.
+Category Filters.
+Member Filters.
+Pagination.
+PDF Export.
+Excel Export.
+
+Every displayed figure must be derived from actual authorized Firebase data.
+
+19. MEMBER DASHBOARD
+
+Build a complete Member Dashboard.
+
+Members can view:
+
+Personal Information
+Own Profile.
+Joining Date.
+Membership Status.
+Personal Financial Information
+Own Deposits.
+Own Meal Costs.
+Own Balance.
+Own Advance Amount.
+Own Financial History.
+Mess-wide Information
+
+Members may view:
+
+Total Mess Expenses.
+Overall Mess Income/Fund Summary.
+Current Meal Rate.
+Daily Market Expenses.
+All Members' Meal Counts.
+Monthly Meal Statistics.
+Public Mess Reports.
+Member Directory.
+Notice Board.
+Privacy Restrictions
+
+Members must NOT see:
+
+Other Members' Personal Financial Ledgers.
+NID Numbers.
+Private Identification Documents.
+Private Addresses.
+Private Phone Numbers.
+Other Sensitive Personal Information.
+
+Member Directory must expose only approved public profile fields.
+
+All unauthorized input and administrative controls must be hidden and independently blocked by backend security rules.
+
+20. NOTIFICATION SYSTEM
+
+Implement a complete Notification System.
+
+Notification Types
+Admin Announcements.
+Member Approval.
+Member Rejection.
+Deposit Added.
+Meal Entry Updated.
+Expense Added.
+Leave Request.
+Leave Approval.
+Admin Transfer.
+Role Changes.
+Approval Requests.
+Monthly Reports.
+Balance Alerts.
+Security Alerts.
+Mess Suspension.
+Reactivation Updates.
+Notification Features
+In-App Notifications.
+PWA Push Notifications.
+Read/Unread Status.
+Notification History.
+Notification Preferences.
+Timestamp.
+Deep Linking to authorized screens.
+
+Push notifications must respect user permission and platform limitations.
+
+No Group Chat or Personal Chat functionality is required.
+
+Only an Admin-controlled Notice Board will be available.
+
+21. NOTICE BOARD
+
+Admin can publish announcements.
+
+Features:
+
+Create Notice.
+Edit Notice.
+Delete Notice.
+Pin Important Notice.
+Publish Date.
+Notice History.
+Read Status where supported.
+
+Members can view published notices.
+
+Important notices may trigger Push Notifications.
+
+No messaging or chat system must be developed.
+
+22. MESS LIFECYCLE & CLOSURE MANAGEMENT
+
+Supported Mess statuses:
+
+Status	Meaning
+Active	Normal operation
+Inactive	Temporarily deactivated
+Suspended	Security or administrative restriction
+Closed	Permanently closed
+Admin Controls
+Temporarily deactivate Mess.
+Reactivate Mess.
+Request Permanent Closure.
+Review Financial Settlement.
+Create Pre-Closure Backup.
+View Closure History.
+Automatic Security Suspension
+
+The system may automatically suspend a Mess when a verified serious security violation occurs.
+
+The suspension must include:
+
+Reason.
+Timestamp.
+Relevant security event.
+Audit Record.
+Admin Notification.
+
+The Main Admin must be able to submit a Reactivation Request.
+
+The system must perform verification before reactivation.
+
+Do not allow the Main Admin to bypass a mandatory security suspension.
+
+Permanent Closure
+
+Before closure:
+
+Review Member Balances.
+Settle Outstanding Payments.
+Settle Refundable Amounts.
+Create a Backup.
+Record the final financial statement.
+
+Closed Mess data and Audit History must remain preserved.
+
+Permanent deletion must require separate security confirmation and must never silently delete financial history.
+
+23. BACKUP & RESTORE SYSTEM
+
+Implement a robust Backup and Recovery System.
+
+Automatic Backup
+Daily Automatic Backup.
+Additional event-triggered backup snapshots after important financial operations, using a safe queue and reasonable throttling.
+Backup Timestamp.
+Backup History.
+Backup Status.
+Error Logs.
+Manual Backup
+
+Authorized Admins can initiate manual backups.
+
+Restore
+Select Backup.
+Preview Backup Metadata.
+Validate Data.
+Require Confirmation.
+Restore Safely.
+Maintain Restore History.
+
+Never overwrite production data without validation and an explicit authorized restore operation.
+
+Prefer Firestore managed exports and supported restore procedures.
+
+Store backups in protected storage with restricted access.
+
+A backup must not be treated as a replacement for the live database.
+
+Document the required Firebase billing, Cloud Scheduler, Cloud Functions and IAM configuration.
+
+24. SECURITY & DATA PROTECTION
+
+Security is a core requirement.
+
+Implement:
+
+Authentication Security
+Firebase Authentication.
+Verified Email.
+Phone OTP.
+Session Handling.
+Secure Password Reset.
+Account Restrictions.
+Authorization
+Role-Based Access Control.
+Permission-Based Access Control.
+Server-Side Validation.
+Custom Approval Policies.
+Ownership Validation.
+Firestore Security
+
+Create complete firestore.rules.
+
+Rules must enforce:
+
+User-specific data access.
+Mess isolation.
+Role permissions.
+Membership status.
+Document privacy.
+Financial record protection.
+Admin-only operations.
+Storage Security
+
+Create complete storage.rules.
+
+Protect:
+
+NID Documents.
+Profile Images.
+Market Receipts.
+Private Attachments.
+Additional Security
+Firebase App Check.
+Input Validation.
+Rate Limiting.
+Duplicate Submission Protection.
+Secure Secret Key Verification.
+Audit Logs.
+Secure Error Handling.
+Abuse Prevention.
+
+Never rely exclusively on hiding frontend buttons.
+
+Every privileged operation must be verified on a trusted backend.
+
+25. AUDIT LOG & ACTIVITY HISTORY
+
+Create a comprehensive, append-only Audit Log.
+
+Track:
+
+User Login Events where appropriate.
+Member Approval.
+Member Rejection.
+Member Suspension.
+Member Removal.
+Role Creation.
+Role Changes.
+Permission Changes.
+Meal Entry.
+Meal Correction.
+Deposit Entry.
+Deposit Correction.
+Expense Entry.
+Expense Correction.
+Financial Adjustments.
+Secret Key Changes.
+Mess Closure.
+Mess Reactivation.
+Admin Transfer.
+Backup and Restore.
+
+Each Audit Record should contain:
+
+text
+auditId
+messId
+actorUid
+actorRole
+action
+module
+targetId
+previousValues
+newValues
+reason
+timestamp
+approvalReference
+
+
+Do not allow normal users or custom roles to edit or delete Audit Records.
+
+Financial deletion should use controlled reversal or soft-deletion mechanisms while preserving the original Audit History.
+
+26. DATABASE ARCHITECTURE
+
+Design a scalable Firestore structure.
+
+Use Mess-scoped collections to isolate all Mess data.
+
+Suggested structure:
+
+text
+users/
+  {uid}/
+    profile
+    preferences
+    membershipReference
+
+messes/
+  {messId}/
+    settings/
+    members/
+      {uid}/
+    joinRequests/
+      {requestId}/
+    mealCategories/
+      {categoryId}/
+    meals/
+      {mealId}/
+    expenses/
+      {expenseId}/
+    deposits/
+      {depositId}/
+    ledgers/
+      {ledgerId}/
+    monthlyReports/
+      {reportId}/
+    roles/
+      {roleId}/
+    approvalPolicies/
+      {policyId}/
+    approvals/
+      {approvalId}/
+    secretKeyHistory/
+      {keyId}/
+    notifications/
+      {notificationId}/
+    notices/
+      {noticeId}/
+    auditLogs/
+      {auditId}/
+    backupHistory/
+      {backupId}/
+    closureHistory/
+      {closureId}/
+
+
+This is a suggested structure, not permission to omit required modules.
+
+Before implementation:
+
+Define every document schema.
+Define field types.
+Define references.
+Define required indexes.
+Define data retention.
+Define ownership.
+Define read/write permissions.
+
+Use normalized records for critical financial transactions and denormalized summary documents only when needed for performance.
+
+Use trusted Cloud Functions to maintain derived summaries.
+
+Prevent cross-Mess data access at every layer.
+
+27. PERFORMANCE & OFFLINE SUPPORT
+
+Optimize the application for low-RAM Android devices and slow internet connections.
+
+Implement:
+
+Lazy Loading.
+Code Splitting.
+Route-based Bundling.
+Pagination.
+Efficient Firestore Queries.
+Image Compression.
+Responsive Image Loading.
+Smart Caching.
+Debounced Search.
+Reusable Components.
+Lightweight Animations.
+Offline Mode
+
+Members should be able to view previously cached, authorized information when offline.
+
+Support offline draft entries where appropriate.
+
+Financial Offline Synchronization
+
+Financial entries created offline must:
+
+Receive a unique local transaction ID.
+Be marked Pending Sync.
+Never appear as finalized financial transactions.
+Be validated by the backend.
+Be checked for duplicate submission.
+Sync when connectivity returns.
+Update their status after successful server confirmation.
+
+If synchronization fails:
+
+Keep the entry in the pending queue.
+Display the error.
+Allow retry.
+Avoid duplicate transactions.
+
+Show:
+
+Online Status.
+Offline

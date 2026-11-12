@@ -1,0 +1,6 @@
+{
+  "name": "sb-messmate",
+  "description": "Smart Mess Management & Community Platform for student messes, hostels, and shared living communities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
