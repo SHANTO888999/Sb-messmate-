@@ -85,12 +85,14 @@ class MessRepository(private val context: Context) {
         adminPhone: String,
         adminEmail: String,
         memberLimit: Int = 20,
-        openingFund: Double = 0.0
+        openingFund: Double = 0.0,
+        photoUrl: String? = null
     ): Result<Mess> {
         return try {
             val uid = getCurrentUid() ?: UUID.randomUUID().toString()
             val messId = "MESS_" + UUID.randomUUID().toString().take(8).uppercase()
             val secretKey = generateSecretKey()
+            val resolvedPhotoUrl = photoUrl?.takeIf { it.isNotBlank() } ?: auth.currentUser?.photoUrl?.toString()
 
             val mess = Mess(
                 id = messId,
@@ -110,6 +112,7 @@ class MessRepository(private val context: Context) {
                 fullName = adminName.trim(),
                 email = adminEmail.trim(),
                 phone = adminPhone.trim(),
+                photoUrl = resolvedPhotoUrl,
                 currentMessId = messId,
                 role = "ADMIN",
                 status = "ACTIVE"
@@ -121,6 +124,7 @@ class MessRepository(private val context: Context) {
                 name = adminName.trim(),
                 email = adminEmail.trim(),
                 phone = adminPhone.trim(),
+                photoUrl = resolvedPhotoUrl,
                 role = "ADMIN",
                 status = "ACTIVE"
             )
@@ -174,12 +178,14 @@ class MessRepository(private val context: Context) {
         phone: String,
         address: String,
         idType: String,
-        idNumber: String
+        idNumber: String,
+        photoUrl: String? = null
     ): Result<String> {
         return try {
             val uid = getCurrentUid() ?: UUID.randomUUID().toString()
             val cleanKey = secretKey.trim().uppercase()
             val cleanId = identifier.trim()
+            val resolvedPhotoUrl = photoUrl?.takeIf { it.isNotBlank() } ?: auth.currentUser?.photoUrl?.toString()
 
             // Verify with current mess or firestore search
             var targetMess = _currentMess.value
@@ -220,6 +226,7 @@ class MessRepository(private val context: Context) {
                 address = address.trim(),
                 idDocType = idType,
                 idDocNumber = idNumber.trim(),
+                photoUrl = resolvedPhotoUrl,
                 role = "MEMBER",
                 status = "PENDING"
             )
@@ -232,6 +239,7 @@ class MessRepository(private val context: Context) {
                 address = address.trim(),
                 idDocType = idType,
                 idDocNumber = idNumber.trim(),
+                photoUrl = resolvedPhotoUrl,
                 currentMessId = mess.id,
                 role = "MEMBER",
                 status = "PENDING"
@@ -262,6 +270,32 @@ class MessRepository(private val context: Context) {
             Result.success("Join request submitted successfully! Awaiting Admin approval.")
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfilePhoto(photoUrl: String) {
+        val current = _currentUserProfile.value ?: return
+        val updated = current.copy(photoUrl = photoUrl)
+        _currentUserProfile.value = updated
+
+        val list = _members.value.toMutableList()
+        val index = list.indexOfFirst { it.uid == current.uid }
+        if (index != -1) {
+            list[index] = list[index].copy(photoUrl = photoUrl)
+            _members.value = list
+        }
+
+        firestore?.let { db ->
+            try {
+                db.collection("users").document(current.uid)
+                    .set(mapOf("photoUrl" to photoUrl), SetOptions.merge()).await()
+                _currentMess.value?.id?.let { messId ->
+                    db.collection("messes").document(messId).collection("members").document(current.uid)
+                        .set(mapOf("photoUrl" to photoUrl), SetOptions.merge()).await()
+                }
+            } catch (e: Exception) {
+                Log.w("MessRepository", "Profile photo saved locally: ${e.message}")
+            }
         }
     }
 

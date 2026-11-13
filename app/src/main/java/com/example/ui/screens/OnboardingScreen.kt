@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.Mess
 import com.example.ui.components.GlassCard
+import com.example.ui.components.PhoneInputField
 import com.example.ui.theme.*
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -49,7 +50,7 @@ fun OnboardingScreen(
     onComplete: (Mess) -> Unit,
     onBack: () -> Unit,
     onGoogleSignInClick: () -> Unit = {},
-    onCreateMessSubmit: (name: String, address: String, adminName: String, phone: String, email: String, limit: Int, fund: Double, (Mess) -> Unit, (String) -> Unit) -> Unit
+    onCreateMessSubmit: (name: String, address: String, adminName: String, phone: String, email: String, limit: Int, fund: Double, photoUrl: String?, (Mess) -> Unit, (String) -> Unit) -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -69,6 +70,8 @@ fun OnboardingScreen(
     // Admin details & verification (Step 3)
     var adminName by remember { mutableStateOf("") }
     var adminPhone by remember { mutableStateOf("") }
+    var adminCountryCode by remember { mutableStateOf("+88") }
+    var adminCountryFlag by remember { mutableStateOf("🇧🇩") }
     var adminEmail by remember { mutableStateOf("") }
     var idType by remember { mutableStateOf("National ID Card (NID)") }
     var idNumber by remember { mutableStateOf("") }
@@ -266,6 +269,12 @@ fun OnboardingScreen(
                             adminPhone = it
                             errorMessage = null
                         },
+                        adminCountryCode = adminCountryCode,
+                        adminCountryFlag = adminCountryFlag,
+                        onCountryCodeChange = { code, flag ->
+                            adminCountryCode = code
+                            adminCountryFlag = flag
+                        },
                         idType = idType,
                         onIdTypeChange = { idType = it },
                         idNumber = idNumber,
@@ -281,7 +290,7 @@ fun OnboardingScreen(
                         onCreateMess = {
                             if (adminName.isBlank()) {
                                 notifyNotice("⚠ Please enter Admin Full Name")
-                            } else if (adminPhone.isBlank() || adminPhone.length < 10) {
+                            } else if (adminPhone.isBlank() || adminPhone.length != 11) {
                                 notifyNotice("⚠ Please enter a valid 11-digit Mobile Number")
                             } else if (idNumber.isBlank()) {
                                 notifyNotice("⚠ Please enter your ID Document Number")
@@ -291,8 +300,10 @@ fun OnboardingScreen(
                                 val effectiveEmail = adminEmail.ifBlank { authEmail.ifBlank { "admin@mess.com" } }
                                 val limit = memberLimit.toIntOrNull() ?: 20
                                 val fund = openingFund.toDoubleOrNull() ?: 0.0
+                                val fullPhone = "$adminCountryCode $adminPhone"
                                 onCreateMessSubmit(
-                                    messName, messAddress, adminName, adminPhone, effectiveEmail, limit, fund,
+                                    messName, messAddress, adminName, fullPhone, effectiveEmail, limit, fund,
+                                    selectedProfilePhotoUri?.toString(),
                                     { created ->
                                         isLoading = false
                                         generatedMess = created
@@ -720,6 +731,9 @@ private fun Step3AdminInfo(
     onAdminNameChange: (String) -> Unit,
     adminPhone: String,
     onAdminPhoneChange: (String) -> Unit,
+    adminCountryCode: String,
+    adminCountryFlag: String,
+    onCountryCodeChange: (code: String, flag: String) -> Unit,
     idType: String,
     onIdTypeChange: (String) -> Unit,
     idNumber: String,
@@ -754,7 +768,7 @@ private fun Step3AdminInfo(
         onCoverPhotoSelected(uri)
     }
 
-    val isPhoneError = adminPhone.isNotBlank() && adminPhone.length < 10
+    val isPhoneError = adminPhone.isNotBlank() && adminPhone.length != 11
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -802,44 +816,23 @@ private fun Step3AdminInfo(
             )
         }
 
-        // Text box 2: Mobile Number
+        // Text box 2: Mobile Number with Country Code
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(
-                    value = adminPhone,
-                    onValueChange = onAdminPhoneChange,
-                    label = { Text("Mobile Number (WhatsApp)") },
-                    placeholder = { Text("017XXXXXXXX") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Phone, contentDescription = null, tint = if (isPhoneError) RoseGlow else CyanGlow)
-                    },
-                    isError = isPhoneError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Phone,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                    ),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_admin_phone"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (isPhoneError) RoseGlow else CyanGlow,
-                        unfocusedBorderColor = if (isPhoneError) RoseGlow else Slate600
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                if (isPhoneError) {
-                    Text(
-                        text = "Enter a valid 11-digit mobile number",
-                        color = RoseGlow,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-            }
+            PhoneInputField(
+                phone = adminPhone,
+                onPhoneChange = onAdminPhoneChange,
+                selectedCode = adminCountryCode,
+                selectedFlag = adminCountryFlag,
+                onCountryCodeChange = onCountryCodeChange,
+                label = "Mobile Number (11 digits)",
+                placeholder = "017XXXXXXXX",
+                isError = isPhoneError,
+                errorMessage = "Enter a valid 11-digit mobile number",
+                imeAction = ImeAction.Next,
+                onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "input_admin_phone"
+            )
         }
 
         // Dropdown: Identification Document Type

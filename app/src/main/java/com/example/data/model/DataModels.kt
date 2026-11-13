@@ -8,6 +8,7 @@ data class UserProfile(
     val address: String = "",
     val idDocType: String = "National ID",
     val idDocNumber: String = "",
+    val photoUrl: String? = null,
     val currentMessId: String? = null,
     val role: String = "MEMBER", // "ADMIN", "MEMBER", "MEAL_MANAGER", "MARKET_MANAGER", "ACCOUNTANT"
     val status: String = "ACTIVE", // "ACTIVE", "PENDING", "REJECTED", "SUSPENDED"
@@ -41,6 +42,7 @@ data class MessMember(
     val address: String = "",
     val idDocType: String = "National ID",
     val idDocNumber: String = "",
+    val photoUrl: String? = null,
     val role: String = "MEMBER",
     val status: String = "ACTIVE", // "ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"
     val joiningDate: Long = System.currentTimeMillis(),

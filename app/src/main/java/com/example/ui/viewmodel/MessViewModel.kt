@@ -119,11 +119,12 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         adminEmail: String,
         memberLimit: Int,
         openingFund: Double,
+        photoUrl: String? = null,
         onSuccess: (Mess) -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.createMess(name, address, adminName, adminPhone, adminEmail, memberLimit, openingFund)
+            val res = repository.createMess(name, address, adminName, adminPhone, adminEmail, memberLimit, openingFund, photoUrl)
             res.onSuccess { onSuccess(it) }
             res.onFailure { onError(it.localizedMessage ?: "Creation failed") }
         }
@@ -138,13 +139,20 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         address: String,
         idType: String,
         idNumber: String,
+        photoUrl: String? = null,
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.submitJoinRequest(identifier, secretKey, name, email, phone, address, idType, idNumber)
+            val res = repository.submitJoinRequest(identifier, secretKey, name, email, phone, address, idType, idNumber, photoUrl)
             res.onSuccess { onSuccess(it) }
             res.onFailure { onError(it.localizedMessage ?: "Join request failed") }
+        }
+    }
+
+    fun updateProfilePhoto(photoUrl: String) {
+        viewModelScope.launch {
+            repository.updateProfilePhoto(photoUrl)
         }
     }
 

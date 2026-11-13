@@ -2,11 +2,9 @@
 SB-MESSMATE — ADVANCED OWNER CONTROL PANEL & 6-DIGIT GMAIL OTP
 ============================================================
 
-1. DIRECT APK DOWNLOAD LOCATIONS:
-   • /release-apk/SB-MessMate-Release.apk
-   • /SB-MessMate-Release.apk
-   • /public/SB-MessMate-Release.apk
-   • app/build/outputs/apk/debug/app-debug.apk
+1. DIRECT APK DOWNLOAD LOCATION:
+   • release-apk/SB-MessMate-Release.apk
+   • Also available via AI Studio top-right "Export" menu (APK / AAB)
 
 Package Name: com.sb.messmate
 Application Name: SB-MessMate

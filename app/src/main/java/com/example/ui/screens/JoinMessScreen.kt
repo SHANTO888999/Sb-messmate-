@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.ui.components.GlassCard
+import com.example.ui.components.PhoneInputField
 import com.example.ui.theme.*
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -49,7 +50,7 @@ import kotlinx.coroutines.launch
 fun JoinMessScreen(
     onBack: () -> Unit,
     onGoogleSignInClick: () -> Unit = {},
-    onSubmitJoinRequest: (identifier: String, secretKey: String, name: String, email: String, phone: String, address: String, idType: String, idNumber: String, onSuccess: (String) -> Unit, onError: (String) -> Unit) -> Unit,
+    onSubmitJoinRequest: (identifier: String, secretKey: String, name: String, email: String, phone: String, address: String, idType: String, idNumber: String, photoUrl: String?, onSuccess: (String) -> Unit, onError: (String) -> Unit) -> Unit,
     onSuccessSubmitted: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -68,6 +69,8 @@ fun JoinMessScreen(
     // Step 3: User Details & Documents
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+    var countryCode by remember { mutableStateOf("+88") }
+    var countryFlag by remember { mutableStateOf("🇧🇩") }
     var address by remember { mutableStateOf("") }
     var idType by remember { mutableStateOf("National ID Card (NID)") }
     var idNumber by remember { mutableStateOf("") }
@@ -282,6 +285,12 @@ fun JoinMessScreen(
                                 phone = it
                                 errorMessage = null
                             },
+                            countryCode = countryCode,
+                            countryFlag = countryFlag,
+                            onCountryCodeChange = { code, flag ->
+                                countryCode = code
+                                countryFlag = flag
+                            },
                             address = address,
                             onAddressChange = {
                                 address = it
@@ -302,7 +311,7 @@ fun JoinMessScreen(
                             onSubmit = {
                                 if (name.isBlank()) {
                                     notifyNotice("⚠ Please enter your Full Name")
-                                } else if (phone.isBlank() || phone.length < 10) {
+                                } else if (phone.isBlank() || phone.length != 11) {
                                     notifyNotice("⚠ Please enter a valid 11-digit Mobile Number")
                                 } else if (address.isBlank()) {
                                     notifyNotice("⚠ Please enter your Permanent Address")
@@ -311,8 +320,10 @@ fun JoinMessScreen(
                                 } else {
                                     isLoading = true
                                     errorMessage = null
+                                    val fullPhone = "$countryCode $phone"
                                     onSubmitJoinRequest(
-                                        identifier, secretKey, name, authEmail, phone, address, idType, idNumber,
+                                        identifier, secretKey, name, authEmail, fullPhone, address, idType, idNumber,
+                                        profilePhotoUri?.toString(),
                                         { msg ->
                                             isLoading = false
                                             successMessage = msg
@@ -684,6 +695,9 @@ private fun JoinStep3UserInfo(
     onNameChange: (String) -> Unit,
     phone: String,
     onPhoneChange: (String) -> Unit,
+    countryCode: String,
+    countryFlag: String,
+    onCountryCodeChange: (code: String, flag: String) -> Unit,
     address: String,
     onAddressChange: (String) -> Unit,
     idType: String,
@@ -720,7 +734,7 @@ private fun JoinStep3UserInfo(
         onDocumentPhotoSelected(uri)
     }
 
-    val isPhoneError = phone.isNotBlank() && phone.length < 10
+    val isPhoneError = phone.isNotBlank() && phone.length != 11
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -768,44 +782,23 @@ private fun JoinStep3UserInfo(
             )
         }
 
-        // Text box 2: Mobile Number
+        // Text box 2: Mobile Number with Country Code
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = onPhoneChange,
-                    label = { Text("Mobile Number") },
-                    placeholder = { Text("017XXXXXXXX") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Phone, contentDescription = null, tint = if (isPhoneError) RoseGlow else CyanGlow)
-                    },
-                    isError = isPhoneError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Phone,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                    ),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_member_phone"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (isPhoneError) RoseGlow else CyanGlow,
-                        unfocusedBorderColor = if (isPhoneError) RoseGlow else Slate600
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                if (isPhoneError) {
-                    Text(
-                        text = "Enter a valid 11-digit mobile number",
-                        color = RoseGlow,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-            }
+            PhoneInputField(
+                phone = phone,
+                onPhoneChange = onPhoneChange,
+                selectedCode = countryCode,
+                selectedFlag = countryFlag,
+                onCountryCodeChange = onCountryCodeChange,
+                label = "Mobile Number (11 digits)",
+                placeholder = "017XXXXXXXX",
+                isError = isPhoneError,
+                errorMessage = "Enter a valid 11-digit mobile number",
+                imeAction = ImeAction.Next,
+                onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "input_member_phone"
+            )
         }
 
         // Text box 3: Permanent Address

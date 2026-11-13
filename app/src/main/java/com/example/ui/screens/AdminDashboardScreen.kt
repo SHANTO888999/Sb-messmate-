@@ -1,43 +1,43 @@
 package com.example.ui.screens
 
-import android.widget.Toast
-import androidx.compose.animation.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.*
+import com.example.ui.components.DarkNeonLensBottomBar
+import com.example.ui.components.DashboardBottomNavItem
+import com.example.ui.components.DashboardSideMenuSheet
+import com.example.ui.components.DashboardTopBar
 import com.example.ui.components.GlassCard
-import com.example.ui.components.LanguageToggle
 import com.example.ui.components.StatCard
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.DashboardTab
 import com.example.ui.viewmodel.FinancialSummary
 import com.example.util.str
+import kotlinx.coroutines.launch
 
 @Composable
 fun AdminDashboardScreen(
     mess: Mess?,
+    currentProfile: UserProfile? = null,
     summary: FinancialSummary,
     members: List<MessMember>,
     meals: List<MealEntry>,
@@ -46,6 +46,7 @@ fun AdminDashboardScreen(
     notices: List<Notice>,
     auditLogs: List<AuditLog>,
     backups: List<BackupRecord>,
+    onUpdateProfilePhoto: (String) -> Unit = {},
     onAddMeal: (memberUid: String, memberName: String, date: String, b: Double, l: Double, d: Double, s: Double, reason: String?) -> Unit,
     onDeleteMeal: (mealId: String, reason: String) -> Unit,
     onAddExpense: (amount: Double, category: String, desc: String, date: String, reason: String?) -> Unit,
@@ -62,199 +63,238 @@ fun AdminDashboardScreen(
     onCreateBackup: ((BackupRecord) -> Unit) -> Unit,
     onSignOut: () -> Unit
 ) {
+    // Default landing tab is HOME (Overview) centered in the 5-item Dark Neon Lens bar
     var currentTab by remember { mutableStateOf(DashboardTab.OVERVIEW) }
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
+    var membersInitialSection by remember { mutableStateOf(MembersSection.ACTIVE) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Slate950, Slate900, Slate950)))
+    val selectedBottomNav = when (currentTab) {
+        DashboardTab.DEPOSITS -> DashboardBottomNavItem.DEPOSIT
+        DashboardTab.EXPENSES -> DashboardBottomNavItem.EXPENSE
+        DashboardTab.OVERVIEW -> DashboardBottomNavItem.HOME
+        DashboardTab.MEALS -> DashboardBottomNavItem.MEAL
+        DashboardTab.NOTICES -> DashboardBottomNavItem.NOTICE
+        else -> null
+    }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
+
+    if (!drawerState.isOpen && (currentTab == DashboardTab.MEMBERS || currentTab == DashboardTab.LEDGER || currentTab == DashboardTab.SETTINGS)) {
+        BackHandler {
+            currentTab = DashboardTab.OVERVIEW
+        }
+    }
+
+    val adminMember = members.firstOrNull { it.uid == currentProfile?.uid }
+        ?: members.firstOrNull { it.role == "ADMIN" }
+    val resolvedName = currentProfile?.fullName?.takeIf { it.isNotBlank() }
+        ?: mess?.ownerName?.takeIf { it.isNotBlank() }
+        ?: "Admin"
+    val resolvedPhoto = currentProfile?.photoUrl?.takeIf { it.isNotBlank() }
+        ?: adminMember?.photoUrl
+    val resolvedEmail = currentProfile?.email?.takeIf { it.isNotBlank() }
+        ?: mess?.ownerEmail
+        ?: ""
+    val resolvedPhone = currentProfile?.phone?.takeIf { it.isNotBlank() }
+        ?: adminMember?.phone
+        ?: ""
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            DashboardSideMenuSheet(
+                messName = mess?.name ?: "SB-MessMate",
+                userName = resolvedName,
+                userRoleLabel = "Mess Admin",
+                userEmail = resolvedEmail,
+                userPhone = resolvedPhone,
+                photoUrl = resolvedPhoto,
+                secretKey = mess?.secretKey,
+                isAdmin = true,
+                pendingJoinRequests = summary.pendingJoinRequests,
+                onUpdateProfilePhoto = onUpdateProfilePhoto,
+                onOpenMembers = {
+                    membersInitialSection = if (summary.pendingJoinRequests > 0) MembersSection.REQUESTS else MembersSection.ACTIVE
+                    currentTab = DashboardTab.MEMBERS
+                },
+                onOpenLedger = { currentTab = DashboardTab.LEDGER },
+                onOpenSettings = { currentTab = DashboardTab.SETTINGS },
+                onSignOut = onSignOut,
+                onCloseDrawer = { coroutineScope.launch { drawerState.close() } }
+            )
+        }
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Main App Bar
-            Surface(
-                color = Slate900.copy(alpha = 0.95f),
-                border = BorderStroke(0.5.dp, GlassBorderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Slate950, Slate900, Slate950)))
+        ) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    DashboardTopBar(
+                        messName = mess?.name ?: "SB-MessMate",
+                        userName = resolvedName,
+                        userRoleLabel = "Mess Admin",
+                        photoUrl = resolvedPhoto,
+                        isAdmin = true,
+                        pendingRequestsCount = summary.pendingJoinRequests,
+                        onProfileClick = {
+                            coroutineScope.launch { drawerState.open() }
+                        }
+                    )
+                },
+                bottomBar = {
+                    DarkNeonLensBottomBar(
+                        selectedItem = selectedBottomNav,
+                        noticeCount = notices.size,
+                        onSelectItem = { navItem ->
+                            currentTab = when (navItem) {
+                                DashboardBottomNavItem.DEPOSIT -> DashboardTab.DEPOSITS
+                                DashboardBottomNavItem.EXPENSE -> DashboardTab.EXPENSES
+                                DashboardBottomNavItem.HOME -> DashboardTab.OVERVIEW
+                                DashboardBottomNavItem.MEAL -> DashboardTab.MEALS
+                                DashboardBottomNavItem.NOTICE -> DashboardTab.NOTICES
+                            }
+                        }
+                    )
+                }
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    // Sub-page contextual back bar for Members, Ledger, Settings
+                    if (selectedBottomNav == null) {
+                        val subTitle = when (currentTab) {
+                            DashboardTab.MEMBERS -> "Member Directory & Join Approvals"
+                            DashboardTab.LEDGER -> "Mess Financial Ledger"
+                            else -> "Settings & Cloud Backup"
+                        }
+                        Surface(
+                            color = Slate900.copy(alpha = 0.85f),
+                            border = BorderStroke(0.5.dp, CyanGlow.copy(alpha = 0.25f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(EmeraldGlow)
-                                )
+                                Surface(
+                                    onClick = { currentTab = DashboardTab.OVERVIEW },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Slate800,
+                                    border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.35f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back to Home",
+                                            tint = CyanGlowLight,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Home",
+                                            color = CyanGlowLight,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = mess?.name ?: "sb-messmate",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
+                                    text = subTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                             }
-                            Text(
-                                text = "Admin Management Console",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyanGlowLight
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Secret Key Pill
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Slate800,
-                                border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.4f)),
-                                modifier = Modifier.clickable {
-                                    mess?.secretKey?.let {
-                                        clipboard.setText(AnnotatedString(it))
-                                        Toast.makeText(context, "Secret Key Copied: $it", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Default.Key, contentDescription = null, tint = CyanGlow, modifier = Modifier.size(14.dp))
-                                    Text(
-                                        text = mess?.secretKey ?: "MESS-KEY",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary
-                                    )
-                                }
-                            }
-
-                            LanguageToggle()
-
-                            IconButton(
-                                onClick = onSignOut,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("admin_sign_out_button")
-                            ) {
-                                Icon(Icons.Default.Logout, contentDescription = "Sign Out", tint = RoseGlow, modifier = Modifier.size(18.dp))
-                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Navigation Tabs
-                    val tabs = listOf(
-                        DashboardTab.OVERVIEW to "Overview",
-                        DashboardTab.MEALS to "Meals",
-                        DashboardTab.EXPENSES to "Expenses",
-                        DashboardTab.DEPOSITS to "Deposits",
-                        DashboardTab.LEDGER to "Ledger",
-                        DashboardTab.MEMBERS to "Members",
-                        DashboardTab.NOTICES to "Notices",
-                        DashboardTab.SETTINGS to "Settings & Backup"
-                    )
-
-                    ScrollableTabRow(
-                        selectedTabIndex = tabs.indexOfFirst { it.first == currentTab }.coerceAtLeast(0),
-                        edgePadding = 0.dp,
-                        containerColor = Color.Transparent,
-                        divider = {}
-                    ) {
-                        tabs.forEach { (tabEnum, label) ->
-                            val isSelected = currentTab == tabEnum
-                            Tab(
-                                selected = isSelected,
-                                onClick = { currentTab = tabEnum },
-                                text = {
-                                    Text(
-                                        text = label,
-                                        color = if (isSelected) CyanGlow else TextSecondary,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 13.sp
-                                    )
-                                }
+                    Box(modifier = Modifier.weight(1f)) {
+                        when (currentTab) {
+                            DashboardTab.OVERVIEW -> OverviewTabContent(
+                                summary = summary,
+                                mess = mess,
+                                onNavigateToMembers = {
+                                    membersInitialSection = MembersSection.ACTIVE
+                                    currentTab = DashboardTab.MEMBERS
+                                },
+                                onNavigateToRequests = {
+                                    membersInitialSection = MembersSection.REQUESTS
+                                    currentTab = DashboardTab.MEMBERS
+                                },
+                                onNavigateToMeals = { currentTab = DashboardTab.MEALS },
+                                onNavigateToExpenses = { currentTab = DashboardTab.EXPENSES },
+                                onNavigateToDeposits = { currentTab = DashboardTab.DEPOSITS },
+                                onNavigateToLedger = { currentTab = DashboardTab.LEDGER },
+                                auditLogs = auditLogs
+                            )
+                            DashboardTab.MEALS -> MealsTab(
+                                members = members,
+                                meals = meals,
+                                onAddMeal = onAddMeal,
+                                onDeleteMeal = onDeleteMeal,
+                                isAdmin = true
+                            )
+                            DashboardTab.EXPENSES -> ExpensesTab(
+                                expenses = expenses,
+                                onAddExpense = onAddExpense,
+                                onDeleteExpense = onDeleteExpense,
+                                isAdmin = true
+                            )
+                            DashboardTab.DEPOSITS -> DepositsTab(
+                                deposits = deposits,
+                                members = members,
+                                onAddDeposit = onAddDeposit,
+                                isAdmin = true
+                            )
+                            DashboardTab.LEDGER -> LedgerTab(
+                                members = members,
+                                meals = meals,
+                                expenses = expenses,
+                                deposits = deposits,
+                                openingFund = mess?.openingFundBalance ?: 0.0,
+                                isAdmin = true
+                            )
+                            DashboardTab.MEMBERS -> MembersTab(
+                                members = members,
+                                memberLimit = mess?.memberLimit ?: 20,
+                                onApprove = onApproveMember,
+                                onReject = onRejectMember,
+                                onSuspend = onSuspendMember,
+                                onReactivate = onReactivateMember,
+                                onRemove = onRemoveMember,
+                                isAdmin = true,
+                                initialSection = membersInitialSection
+                            )
+                            DashboardTab.NOTICES -> NoticesTab(
+                                notices = notices,
+                                onPublishNotice = onPublishNotice,
+                                isAdmin = true
+                            )
+                            DashboardTab.ROLES, DashboardTab.APPROVALS, DashboardTab.SETTINGS -> SettingsAndBackupTab(
+                                mess = mess,
+                                onRegenerateKey = onRegenerateKey,
+                                onToggleKey = onToggleKey,
+                                onCreateBackup = onCreateBackup,
+                                auditLogs = auditLogs,
+                                backups = backups
                             )
                         }
                     }
-                }
-            }
-
-            // Tab Content
-            Box(modifier = Modifier.weight(1f)) {
-                when (currentTab) {
-                    DashboardTab.OVERVIEW -> OverviewTabContent(
-                        summary = summary,
-                        mess = mess,
-                        onNavigateToMembers = { currentTab = DashboardTab.MEMBERS },
-                        onNavigateToMeals = { currentTab = DashboardTab.MEALS },
-                        onNavigateToExpenses = { currentTab = DashboardTab.EXPENSES },
-                        onNavigateToDeposits = { currentTab = DashboardTab.DEPOSITS },
-                        onNavigateToLedger = { currentTab = DashboardTab.LEDGER },
-                        auditLogs = auditLogs
-                    )
-                    DashboardTab.MEALS -> MealsTab(
-                        members = members,
-                        meals = meals,
-                        onAddMeal = onAddMeal,
-                        onDeleteMeal = onDeleteMeal,
-                        isAdmin = true
-                    )
-                    DashboardTab.EXPENSES -> ExpensesTab(
-                        expenses = expenses,
-                        onAddExpense = onAddExpense,
-                        onDeleteExpense = onDeleteExpense,
-                        isAdmin = true
-                    )
-                    DashboardTab.DEPOSITS -> DepositsTab(
-                        deposits = deposits,
-                        members = members,
-                        onAddDeposit = onAddDeposit,
-                        isAdmin = true
-                    )
-                    DashboardTab.LEDGER -> LedgerTab(
-                        members = members,
-                        meals = meals,
-                        expenses = expenses,
-                        deposits = deposits,
-                        openingFund = mess?.openingFundBalance ?: 0.0,
-                        isAdmin = true
-                    )
-                    DashboardTab.MEMBERS -> MembersTab(
-                        members = members,
-                        memberLimit = mess?.memberLimit ?: 20,
-                        onApprove = onApproveMember,
-                        onReject = onRejectMember,
-                        onSuspend = onSuspendMember,
-                        onReactivate = onReactivateMember,
-                        onRemove = onRemoveMember,
-                        isAdmin = true
-                    )
-                    DashboardTab.NOTICES -> NoticesTab(
-                        notices = notices,
-                        onPublishNotice = onPublishNotice,
-                        isAdmin = true
-                    )
-                    DashboardTab.ROLES, DashboardTab.APPROVALS, DashboardTab.SETTINGS -> SettingsAndBackupTab(
-                        mess = mess,
-                        onRegenerateKey = onRegenerateKey,
-                        onToggleKey = onToggleKey,
-                        onCreateBackup = onCreateBackup,
-                        auditLogs = auditLogs,
-                        backups = backups
-                    )
                 }
             }
         }
@@ -266,6 +306,7 @@ private fun OverviewTabContent(
     summary: FinancialSummary,
     mess: Mess?,
     onNavigateToMembers: () -> Unit,
+    onNavigateToRequests: () -> Unit,
     onNavigateToMeals: () -> Unit,
     onNavigateToExpenses: () -> Unit,
     onNavigateToDeposits: () -> Unit,
@@ -273,9 +314,8 @@ private fun OverviewTabContent(
     auditLogs: List<AuditLog>
 ) {
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Pending Join Request Alert Banner (if any)
@@ -287,7 +327,7 @@ private fun OverviewTabContent(
                     border = BorderStroke(1.dp, AmberGlow),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onNavigateToMembers() }
+                        .clickable { onNavigateToRequests() }
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -319,7 +359,7 @@ private fun OverviewTabContent(
             }
         }
 
-        // Section: Overview Cards (Section 18)
+        // Section: Overview Cards
         item {
             Text(
                 text = "Mess Financial & Operations Overview",
@@ -411,7 +451,7 @@ private fun OverviewTabContent(
                     StatCard(
                         title = "Advance Deposits",
                         value = "৳${"%.2f".format(summary.totalAdvance)}",
-                        icon = Icons.Default.TrendingUp,
+                        icon = Icons.AutoMirrored.Filled.TrendingUp,
                         accentColor = EmeraldGlow,
                         subtitle = "Surplus balance",
                         modifier = Modifier.weight(1f),
