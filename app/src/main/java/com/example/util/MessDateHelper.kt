@@ -1,5 +1,7 @@
 package com.example.util
 
+import com.example.data.model.BazarDuty
+import com.example.data.model.CycleAdjustment
 import com.example.data.model.Deposit
 import com.example.data.model.MarketExpense
 import com.example.data.model.MealDayPlan
@@ -424,7 +426,8 @@ object MessDateHelper {
         cycle: MessBillingCycle,
         cycleMeals: List<MealEntry>,
         cycleDeposits: List<Deposit>,
-        includeActiveMembersWhenEmpty: Boolean = true
+        includeActiveMembersWhenEmpty: Boolean = true,
+        cycleAdjustments: List<CycleAdjustment> = emptyList()
     ): List<MessMember> {
         val mealActivityUids = cycleMeals
             .filter { it.totalMeals > 0.0 && it.memberUid.isNotBlank() }
@@ -434,7 +437,11 @@ object MessDateHelper {
             .filter { !it.deleted && it.memberUid.isNotBlank() }
             .map { it.memberUid }
             .toSet()
-        val activityUids = mealActivityUids + depositActivityUids
+        val adjustmentUids = cycleAdjustments
+            .filter { it.cycleStartDate == cycle.startDate && it.amount != 0.0 && it.memberUid.isNotBlank() }
+            .map { it.memberUid }
+            .toSet()
+        val activityUids = mealActivityUids + depositActivityUids + adjustmentUids
 
         val cycleStartMillis = parseIsoCalendar(cycle.startDate)?.apply {
             set(Calendar.HOUR_OF_DAY, 0)
@@ -482,9 +489,11 @@ object MessDateHelper {
             if (seenUids.add(uid)) {
                 val fallbackName = cycleMeals.lastOrNull { it.memberUid == uid && it.memberName.isNotBlank() }?.memberName
                     ?: cycleDeposits.lastOrNull { it.memberUid == uid && it.memberName.isNotBlank() }?.memberName
+                    ?: cycleAdjustments.lastOrNull { it.memberUid == uid && it.memberName.isNotBlank() }?.memberName
                     ?: "Former Member"
                 val fallbackMessId = cycleMeals.firstOrNull { it.memberUid == uid && it.messId.isNotBlank() }?.messId
                     ?: cycleDeposits.firstOrNull { it.memberUid == uid && it.messId.isNotBlank() }?.messId
+                    ?: cycleAdjustments.firstOrNull { it.memberUid == uid && it.messId.isNotBlank() }?.messId
                     ?: ""
                 resolved.add(
                     MessMember(
@@ -773,5 +782,210 @@ object MessDateHelper {
             23 to buildTarget(0, 23),
             0 to buildTarget(1, 0)
         ).filter { (_, triggerAt) -> triggerAt > nowMillis }
+    }
+
+    fun cutoffHourForSlot(mess: Mess?, slotKey: String): Int {
+        return when (slotKey.uppercase(Locale.US)) {
+            "BREAKFAST" -> (mess?.breakfastCutoffHour ?: 7).coerceIn(0, 23)
+            "LUNCH" -> (mess?.lunchCutoffHour ?: 11).coerceIn(0, 23)
+            "DINNER" -> (mess?.dinnerCutoffHour ?: 17).coerceIn(0, 23)
+            "CUSTOM" -> (mess?.customCutoffHour ?: 15).coerceIn(0, 23)
+            else -> 23
+        }
+    }
+
+    fun formatCutoffHourLabel(hour24: Int, isBengali: Boolean = false): String {
+        val h = hour24.coerceIn(0, 23)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, h)
+            set(Calendar.MINUTE, 0)
+        }
+        val locale = if (isBengali) Locale.forLanguageTag("bn-BD") else Locale.US
+        return SimpleDateFormat("h a", locale).format(cal.time)
+    }
+
+    fun isSlotPastCutoff(
+        mess: Mess?,
+        slotKey: String,
+        dateIso: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (mess?.mealCutoffEnabled != true) return false
+        val todayIso = currentMessDateIso(nowMillis)
+        if (dateIso < todayIso) return true
+        if (dateIso > todayIso) return false
+        val calHour = Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
+        val effectiveHour = if (calHour < ROLLOVER_HOUR) calHour + 24 else calHour
+        return effectiveHour >= cutoffHourForSlot(mess, slotKey)
+    }
+
+    fun nextCycleDates(current: MessBillingCycle): Pair<String, String> {
+        val sCal = parseIsoCalendar(current.startDate)
+        val eCal = parseIsoCalendar(current.endDate)
+        if (sCal != null && eCal != null) {
+            if (isFullCalendarMonth(current.startDate, current.endDate)) {
+                val nextStart = (sCal.clone() as Calendar).apply {
+                    add(Calendar.MONTH, 1)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                }
+                val nextEnd = (nextStart.clone() as Calendar).apply {
+                    set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+                }
+                return formatIso(nextStart) to formatIso(nextEnd)
+            }
+            val nextStart = (eCal.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+            val spanDays = daysInRangeCount(current.startDate, current.endDate).coerceAtLeast(1)
+            val nextEnd = (nextStart.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, spanDays - 1)
+            }
+            return formatIso(nextStart) to formatIso(nextEnd)
+        }
+        return defaultMonthRange()
+    }
+
+    fun bazarRotationPlan(
+        members: List<MessMember>,
+        startDate: String,
+        days: Int = 7,
+        existingRoster: List<BazarDuty> = emptyList()
+    ): List<Pair<String, MessMember>> {
+        val activeMembers = members
+            .filter { it.status == "ACTIVE" && it.uid.isNotBlank() }
+            .sortedWith(compareBy<MessMember> { it.joiningDate }.thenBy { it.name.lowercase(Locale.US) })
+        if (activeMembers.isEmpty()) return emptyList()
+        val baseCal = parseIsoCalendar(startDate) ?: return emptyList()
+
+        val lastBeforeStart = existingRoster
+            .filter { it.date < startDate && it.memberUid.isNotBlank() }
+            .maxByOrNull { it.date }
+        val startIdx = if (lastBeforeStart != null) {
+            val foundIdx = activeMembers.indexOfFirst { it.uid == lastBeforeStart.memberUid }
+            if (foundIdx >= 0) (foundIdx + 1) % activeMembers.size else 0
+        } else {
+            0
+        }
+
+        val count = days.coerceIn(1, 31)
+        return (0 until count).map { offset ->
+            val dayCal = (baseCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }
+            val iso = formatIso(dayCal)
+            val member = activeMembers[(startIdx + offset) % activeMembers.size]
+            iso to member
+        }
+    }
+
+    fun formatCookHeadcountShareText(
+        messName: String,
+        dateIso: String,
+        enabledSlots: List<String>,
+        customMealName: String,
+        slotCounts: Map<String, Double>,
+        totalMeals: Double,
+        isBengali: Boolean
+    ): String {
+        val sb = StringBuilder()
+        val header = if (isBengali) "দৈনিক মিল হিসাব" else "Daily Meal Count"
+        sb.append(messName.ifBlank { "SB-MessMate" }).append(" • ").append(header).append('\n')
+        sb.append(formatShortDate(dateIso, isBengali)).append(" (").append(dateIso).append(")").append('\n')
+        enabledSlots.forEach { slot ->
+            val label = when (slot.uppercase(Locale.US)) {
+                "BREAKFAST" -> if (isBengali) "সকাল" else "Breakfast"
+                "LUNCH" -> if (isBengali) "দুপুর" else "Lunch"
+                "DINNER" -> if (isBengali) "রাত" else "Dinner"
+                else -> customMealName.ifBlank { if (isBengali) "অতিরিক্ত" else "Extra" }
+            }
+            val qty = slotCounts[slot.uppercase(Locale.US)] ?: 0.0
+            val formatted = if (qty % 1.0 == 0.0) qty.toInt().toString() else "%.1f".format(Locale.US, qty)
+            sb.append("• ").append(label).append(": ").append(formatted).append('\n')
+        }
+        val totalStr = if (totalMeals % 1.0 == 0.0) totalMeals.toInt().toString() else "%.1f".format(Locale.US, totalMeals)
+        sb.append(if (isBengali) "মোট মিল: $totalStr" else "Total Meals: $totalStr")
+        return sb.toString().trim()
+    }
+
+    fun formatMessSummaryShareText(
+        messName: String,
+        periodLabel: String,
+        totalMeals: Double,
+        totalExpenses: Double,
+        mealRate: Double,
+        totalDeposits: Double,
+        openingFund: Double,
+        fundBalance: Double,
+        memberLines: List<String>,
+        isBengali: Boolean
+    ): String {
+        val sb = StringBuilder()
+        sb.append(messName.ifBlank { "SB-MessMate" })
+        if (periodLabel.isNotBlank()) sb.append(" • ").append(periodLabel)
+        sb.append('\n')
+        val mStr = if (totalMeals % 1.0 == 0.0) totalMeals.toInt().toString() else "%.1f".format(Locale.US, totalMeals)
+        if (isBengali) {
+            sb.append("মোট মিল: $mStr\n")
+            sb.append("মোট খরচ: ৳${"%.2f".format(Locale.US, totalExpenses)}\n")
+            sb.append("মিল রেট: ৳${"%.2f".format(Locale.US, mealRate)}\n")
+            sb.append("মোট জমা: ৳${"%.2f".format(Locale.US, totalDeposits)}\n")
+            if (openingFund != 0.0) sb.append("পূর্বের তহবিল: ৳${"%.2f".format(Locale.US, openingFund)}\n")
+            sb.append("বর্তমান তহবিল: ৳${"%.2f".format(Locale.US, fundBalance)}\n")
+            if (memberLines.isNotEmpty()) {
+                sb.append("\nসদস্যদের হিসাব:\n")
+                memberLines.forEach { sb.append(it).append('\n') }
+            }
+        } else {
+            sb.append("Total Meals: $mStr\n")
+            sb.append("Total Expenses: ৳${"%.2f".format(Locale.US, totalExpenses)}\n")
+            sb.append("Meal Rate: ৳${"%.2f".format(Locale.US, mealRate)}\n")
+            sb.append("Total Deposits: ৳${"%.2f".format(Locale.US, totalDeposits)}\n")
+            if (openingFund != 0.0) sb.append("Opening Fund: ৳${"%.2f".format(Locale.US, openingFund)}\n")
+            sb.append("Fund Balance: ৳${"%.2f".format(Locale.US, fundBalance)}\n")
+            if (memberLines.isNotEmpty()) {
+                sb.append("\nMember Balances:\n")
+                memberLines.forEach { sb.append(it).append('\n') }
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    fun formatPersonalSummaryShareText(
+        messName: String,
+        periodLabel: String,
+        memberName: String,
+        memberMeals: Double,
+        mealRate: Double,
+        mealCost: Double,
+        memberDeposits: Double,
+        carryForward: Double,
+        netBalance: Double,
+        isBengali: Boolean
+    ): String {
+        val mStr = if (memberMeals % 1.0 == 0.0) memberMeals.toInt().toString() else "%.1f".format(Locale.US, memberMeals)
+        val sb = StringBuilder()
+        sb.append(messName.ifBlank { "SB-MessMate" }).append(" • ").append(memberName)
+        if (periodLabel.isNotBlank()) sb.append(" (").append(periodLabel).append(")")
+        sb.append('\n')
+        if (isBengali) {
+            sb.append("মিল: $mStr • রেট: ৳${"%.2f".format(Locale.US, mealRate)}\n")
+            sb.append("মিল খরচ: ৳${"%.2f".format(Locale.US, mealCost)}\n")
+            sb.append("জমা: ৳${"%.2f".format(Locale.US, memberDeposits)}\n")
+            if (carryForward != 0.0) {
+                val cSign = if (carryForward >= 0) "+" else "-"
+                sb.append("পূর্বের ব্যালেন্স: $cSign৳${"%.2f".format(Locale.US, kotlin.math.abs(carryForward))}\n")
+            }
+            val label = if (netBalance >= 0) "প্রাপ্য (অগ্রিম)" else "বকেয়া"
+            sb.append("$label: ৳${"%.2f".format(Locale.US, kotlin.math.abs(netBalance))}")
+        } else {
+            sb.append("Meals: $mStr • Rate: ৳${"%.2f".format(Locale.US, mealRate)}\n")
+            sb.append("Meal Cost: ৳${"%.2f".format(Locale.US, mealCost)}\n")
+            sb.append("Deposits: ৳${"%.2f".format(Locale.US, memberDeposits)}\n")
+            if (carryForward != 0.0) {
+                val cSign = if (carryForward >= 0) "+" else "-"
+                sb.append("Carried Forward: $cSign৳${"%.2f".format(Locale.US, kotlin.math.abs(carryForward))}\n")
+            }
+            val label = if (netBalance >= 0) "Advance (To Receive)" else "Due"
+            sb.append("$label: ৳${"%.2f".format(Locale.US, kotlin.math.abs(netBalance))}")
+        }
+        return sb.toString().trim()
     }
 }

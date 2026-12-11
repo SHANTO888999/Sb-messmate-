@@ -1,72 +1,153 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="bn">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SB-MessMate — Smart Mess Management</title>
+  <title>SB-MessMate — অ্যাপ ডাউনলোড ও ইনস্টল</title>
   <style>
     :root {
       --bg: #020617;
-      --card: #0f172a;
+      --surface: #0f172a;
+      --surface-alt: #0b1329;
       --border: #1e293b;
-      --accent: #38bdf8;
+      --cyan: #38bdf8;
       --emerald: #10b981;
+      --emerald-dark: #059669;
       --text: #f8fafc;
       --muted: #94a3b8;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top, #0c1f4a 0%, var(--bg) 60%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
+      background: radial-gradient(circle at top, #0c224f 0%, var(--bg) 62%);
       color: var(--text);
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 24px;
+      padding: 20px 16px;
     }
     .container {
-      max-width: 720px;
+      max-width: 560px;
       width: 100%;
-      background: rgba(15, 23, 42, 0.9);
+      background: rgba(15, 23, 42, 0.94);
       border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 36px 28px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+      border-radius: 20px;
+      padding: 28px 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
     }
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      background: rgba(16, 185, 129, 0.14);
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      color: #6ee7b7;
+      gap: 6px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #7dd3fc;
       font-size: 12px;
       font-weight: 700;
-      padding: 6px 12px;
+      padding: 5px 11px;
       border-radius: 999px;
-      margin-bottom: 18px;
     }
-    h1 { font-size: 32px; font-weight: 800; margin-bottom: 10px; }
-    h1 span { color: var(--accent); }
-    p.lead { color: var(--muted); line-height: 1.6; margin-bottom: 24px; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 14px;
-      margin-bottom: 24px;
+    .version-chip {
+      font-size: 12px;
+      font-weight: 700;
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      padding: 5px 10px;
+      border-radius: 999px;
     }
-    .card {
-      background: #0b1329;
+    h1 {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+      margin-bottom: 8px;
+    }
+    h1 span { color: var(--cyan); }
+    p.lead {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+      margin-bottom: 20px;
+    }
+    .download-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      padding: 15px 18px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--emerald), var(--emerald-dark));
+      color: #022c22;
+      font-size: 16px;
+      font-weight: 800;
+      text-decoration: none;
+      box-shadow: 0 10px 26px rgba(16, 185, 129, 0.28);
+      margin-bottom: 10px;
+      transition: transform 0.12s ease;
+    }
+    .download-btn:active { transform: scale(0.98); }
+    .meta-line {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+    .steps {
+      background: var(--surface-alt);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 16px;
+      margin-bottom: 18px;
     }
-    .card h3 { font-size: 14px; color: var(--accent); margin-bottom: 6px; }
-    .card p { font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .steps h2 {
+      font-size: 14px;
+      color: var(--cyan);
+      margin-bottom: 10px;
+    }
+    .steps ol {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      color: #cbd5e1;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .card h3 {
+      font-size: 13px;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .card p {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
     .footer {
       border-top: 1px solid var(--border);
-      padding-top: 16px;
+      padding-top: 14px;
       font-size: 12px;
       color: var(--muted);
       display: flex;
@@ -74,32 +155,58 @@
       flex-wrap: wrap;
       gap: 8px;
     }
+    @media (max-width: 480px) {
+      .grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
   <main class="container">
-    <div class="badge">● Firebase Spark Free Plan Ready</div>
-    <h1>sb-<span>messmate</span></h1>
+    <div class="brand-row">
+      <div class="badge">SB • মেস ম্যানেজমেন্ট অ্যাপ</div>
+      <div class="version-chip">v1.0.17 • Android</div>
+    </div>
+    <h1>SB-<span>MessMate</span></h1>
     <p class="lead">
-      Real-time bachelor mess &amp; hostel management powered directly by Firebase Authentication (Google Sign-In) and Cloud Firestore — zero paid Cloud Functions or Blaze plan required.
+      মিল হিসাব, বাজার খরচ, জমা ও বকেয়া, বাজারের রস্টার এবং মাসিক লেজার—সবকিছু এক অ্যাপেই সহজে পরিচালনা করুন।
     </p>
+
+    <a class="download-btn" href="/download/SB-MessMate-v1.0.17.apk" download="SB-MessMate-v1.0.17.apk">
+      অ্যাপ ডাউনলোড করুন (APK • 19 MB)
+    </a>
+    <div class="meta-line">Android 7.0+ সমর্থিত • ফায়ারবেস রিয়েল-টাইম সিঙ্ক</div>
+
+    <section class="steps">
+      <h2>ইনস্টল করার নিয়ম</h2>
+      <ol>
+        <li>উপরের <strong>অ্যাপ ডাউনলোড করুন</strong> বাটনে চাপ দিয়ে APK ফাইলটি ডাউনলোড করুন।</li>
+        <li>ডাউনলোড শেষে ফাইলটিতে ট্যাপ করুন এবং ব্রাউজারের <em>Install unknown apps</em> অনুমতি চাইলে Allow দিন।</li>
+        <li><strong>Install</strong> চাপলেই অ্যাপ ফোনে ইনস্টল হয়ে যাবে।</li>
+      </ol>
+    </section>
+
     <div class="grid">
       <div class="card">
-        <h3>Google Sign-In</h3>
-        <p>Passwordless, secure onboarding and instant role routing via Credential Manager.</p>
+        <h3>দৈনিক মিল ও রিকোয়েস্ট</h3>
+        <p>কাট-অফ সময় অনুযায়ী মিল নিয়ন্ত্রণ, মিল অফ বা এক্সট্রা রিকোয়েস্ট ও কুক হেডকাউন্ট শেয়ার।</p>
       </div>
       <div class="card">
-        <h3>Live Mess Ledger</h3>
-        <p>Real-time tracking for meals, market expenses, member deposits, and automatic meal rates.</p>
+        <h3>স্বয়ংক্রিয় লেজার ও PDF</h3>
+        <p>মেম্বার অনুযায়ী প্রাপ্য/বকেয়া, মাস ক্লোজ ও ব্যালেন্স ক্যারি ফরওয়ার্ডসহ PDF রিপোর্ট।</p>
       </div>
       <div class="card">
-        <h3>Zero-Trust Rules</h3>
-        <p>Member-isolated Firestore rules with Secret Key invite validation and immutable audit logs.</p>
+        <h3>বাজারের রস্টার ও অ্যালার্ট</h3>
+        <p>স্বয়ংক্রিয় ৭ দিনের বাজার ডিউটি রোস্টার ও লো-ফান্ড সতর্কবার্তা।</p>
+      </div>
+      <div class="card">
+        <h3>অফলাইন মেম্বার সাপোর্ট</h3>
+        <p>স্মার্টফোন বা ইমেইল না থাকা মেম্বারদেরও অ্যাডমিন সরাসরি যুক্ত করতে পারবেন।</p>
       </div>
     </div>
+
     <div class="footer">
-      <span>Package: com.sb.messmate</span>
-      <span>Project: sb-messmate-523be</span>
+      <span>SB-MessMate</span>
+      <span>sbmess.web.app</span>
     </div>
   </main>
 </body>

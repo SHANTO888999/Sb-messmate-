@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -22,14 +24,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CycleAdjustment
+import com.example.data.model.Deposit
+import com.example.data.model.MealEntry
 import com.example.data.model.Mess
+import com.example.data.model.MessMember
 import com.example.ui.components.GlassCard
 import com.example.ui.components.LocalTopNotification
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.FinancialSummary
 import com.example.util.MessDateHelper
 import com.example.util.isBengali
 import com.example.util.str
@@ -42,6 +50,7 @@ private enum class CycleDateTarget {
     END
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MealSystemScreen(
     mess: Mess?,
@@ -54,7 +63,35 @@ fun MealSystemScreen(
         allowMemberSelfMeal: Boolean,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
-    ) -> Unit
+    ) -> Unit,
+    onSaveExtendedSettings: ((
+        mealCountPerDay: Int,
+        enabledMealSlots: List<String>,
+        customMealName: String,
+        cycleStartDate: String,
+        cycleEndDate: String,
+        allowMemberSelfMeal: Boolean,
+        lowFundAlertEnabled: Boolean,
+        lowFundThreshold: Double,
+        mealCutoffEnabled: Boolean,
+        breakfastCutoffHour: Int,
+        lunchCutoffHour: Int,
+        dinnerCutoffHour: Int,
+        customCutoffHour: Int,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    summary: FinancialSummary = FinancialSummary(),
+    members: List<MessMember> = emptyList(),
+    meals: List<MealEntry> = emptyList(),
+    deposits: List<Deposit> = emptyList(),
+    cycleAdjustments: List<CycleAdjustment> = emptyList(),
+    onCloseCycle: ((
+        nextStartDate: String,
+        nextEndDate: String,
+        onSuccess: (Int) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null
 ) {
     val topNotification = LocalTopNotification.current
     val bn = isBengali()
@@ -95,7 +132,31 @@ fun MealSystemScreen(
     var allowMemberSelfMeal by remember(mess?.id, mess?.allowMemberSelfMeal) {
         mutableStateOf(mess?.allowMemberSelfMeal ?: true)
     }
+    var lowFundAlertEnabled by remember(mess?.id, mess?.lowFundAlertEnabled) {
+        mutableStateOf(mess?.lowFundAlertEnabled ?: true)
+    }
+    var lowFundThresholdText by remember(mess?.id, mess?.lowFundThreshold) {
+        val v = mess?.lowFundThreshold ?: 1000.0
+        mutableStateOf(if (v % 1.0 == 0.0) v.toInt().toString() else "%.0f".format(Locale.US, v))
+    }
+    var mealCutoffEnabled by remember(mess?.id, mess?.mealCutoffEnabled) {
+        mutableStateOf(mess?.mealCutoffEnabled ?: false)
+    }
+    var breakfastCutoffHour by remember(mess?.id, mess?.breakfastCutoffHour) {
+        mutableIntStateOf((mess?.breakfastCutoffHour ?: 7).coerceIn(0, 23))
+    }
+    var lunchCutoffHour by remember(mess?.id, mess?.lunchCutoffHour) {
+        mutableIntStateOf((mess?.lunchCutoffHour ?: 11).coerceIn(0, 23))
+    }
+    var dinnerCutoffHour by remember(mess?.id, mess?.dinnerCutoffHour) {
+        mutableIntStateOf((mess?.dinnerCutoffHour ?: 17).coerceIn(0, 23))
+    }
+    var customCutoffHour by remember(mess?.id, mess?.customCutoffHour) {
+        mutableIntStateOf((mess?.customCutoffHour ?: 15).coerceIn(0, 23))
+    }
     var pickerTarget by remember { mutableStateOf<CycleDateTarget?>(null) }
+    var showCloseCycleSheet by remember { mutableStateOf(false) }
+    var isClosingCycle by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -517,6 +578,184 @@ fun MealSystemScreen(
             }
         }
 
+        // Meal Cut-off Time Card
+        item {
+            GlassCard(
+                borderColor = if (mealCutoffEnabled) CyanGlow.copy(alpha = 0.45f) else Slate700.copy(alpha = 0.55f),
+                backgroundColor = Slate850,
+                contentPadding = PaddingValues(12.dp),
+                modifier = Modifier.testTag("meal_cutoff_settings_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { mealCutoffEnabled = !mealCutoffEnabled },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background((if (mealCutoffEnabled) CyanGlow else Slate700).copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = str("meal_cutoff_title"),
+                                tint = if (mealCutoffEnabled) CyanGlowLight else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = str("meal_cutoff_title"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (mealCutoffEnabled) str("meal_cutoff_on") else str("meal_cutoff_off"),
+                                color = if (mealCutoffEnabled) CyanGlowLight else TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = mealCutoffEnabled,
+                            onCheckedChange = { mealCutoffEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = CyanGlow,
+                                uncheckedThumbColor = Slate300,
+                                uncheckedTrackColor = Slate700
+                            ),
+                            modifier = Modifier.testTag("meal_cutoff_enabled_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = mealCutoffEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HorizontalDivider(color = Slate700.copy(alpha = 0.5f))
+                            if (breakfastEnabled) {
+                                CutoffHourStepperRow(
+                                    label = str("breakfast"),
+                                    hour24 = breakfastCutoffHour,
+                                    isBengali = bn,
+                                    slotTag = "BREAKFAST",
+                                    onChange = { breakfastCutoffHour = it }
+                                )
+                            }
+                            if (lunchEnabled) {
+                                CutoffHourStepperRow(
+                                    label = str("lunch"),
+                                    hour24 = lunchCutoffHour,
+                                    isBengali = bn,
+                                    slotTag = "LUNCH",
+                                    onChange = { lunchCutoffHour = it }
+                                )
+                            }
+                            if (dinnerEnabled) {
+                                CutoffHourStepperRow(
+                                    label = str("dinner"),
+                                    hour24 = dinnerCutoffHour,
+                                    isBengali = bn,
+                                    slotTag = "DINNER",
+                                    onChange = { dinnerCutoffHour = it }
+                                )
+                            }
+                            if (customEnabled) {
+                                CutoffHourStepperRow(
+                                    label = customName.ifBlank { str("custom_meal_default") },
+                                    hour24 = customCutoffHour,
+                                    isBengali = bn,
+                                    slotTag = "CUSTOM",
+                                    onChange = { customCutoffHour = it }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Low Fund Alert Settings Card
+        item {
+            GlassCard(
+                borderColor = if (lowFundAlertEnabled) AmberGlow.copy(alpha = 0.45f) else Slate700.copy(alpha = 0.55f),
+                backgroundColor = Slate850,
+                contentPadding = PaddingValues(12.dp),
+                modifier = Modifier.testTag("low_fund_settings_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { lowFundAlertEnabled = !lowFundAlertEnabled },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background((if (lowFundAlertEnabled) AmberGlow else Slate700).copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = str("low_fund_alert_title"),
+                                tint = if (lowFundAlertEnabled) AmberGlow else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = str("low_fund_alert_title"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (lowFundAlertEnabled) str("low_fund_on") else str("low_fund_off"),
+                                color = if (lowFundAlertEnabled) AmberGlow else TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = lowFundAlertEnabled,
+                            onCheckedChange = { lowFundAlertEnabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = AmberGlow,
+                                uncheckedThumbColor = Slate300,
+                                uncheckedTrackColor = Slate700
+                            ),
+                            modifier = Modifier.testTag("low_fund_alert_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = lowFundAlertEnabled) {
+                        OutlinedTextField(
+                            value = lowFundThresholdText,
+                            onValueChange = { lowFundThresholdText = it.take(10) },
+                            label = { Text(str("low_fund_threshold_label")) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("low_fund_threshold_input")
+                        )
+                    }
+                }
+            }
+        }
+
         if (!errorMsg.isNullOrBlank()) {
             item {
                 Text(
@@ -548,23 +787,52 @@ fun MealSystemScreen(
                     errorMsg = null
                     val resolvedCount = slots.size.coerceIn(1, 4)
                     val trimmedCustom = if (customEnabled) customName.trim() else ""
-                    onSaveMealSystem(
-                        resolvedCount,
-                        slots,
-                        trimmedCustom,
-                        cycleStartDate,
-                        cycleEndDate,
-                        allowMemberSelfMeal,
-                        {
-                            isSaving = false
-                            topNotification.showSuccess(savedToastText)
-                        },
-                        { err ->
-                            isSaving = false
-                            errorMsg = err
-                            topNotification.showError(err)
-                        }
-                    )
+                    val thresholdVal = (MessDateHelper.parseLocalizedDouble(lowFundThresholdText) ?: 1000.0)
+                        .coerceIn(0.0, 10_000_000.0)
+                    if (onSaveExtendedSettings != null) {
+                        onSaveExtendedSettings(
+                            resolvedCount,
+                            slots,
+                            trimmedCustom,
+                            cycleStartDate,
+                            cycleEndDate,
+                            allowMemberSelfMeal,
+                            lowFundAlertEnabled,
+                            thresholdVal,
+                            mealCutoffEnabled,
+                            breakfastCutoffHour,
+                            lunchCutoffHour,
+                            dinnerCutoffHour,
+                            customCutoffHour,
+                            {
+                                isSaving = false
+                                topNotification.showSuccess(savedToastText)
+                            },
+                            { err ->
+                                isSaving = false
+                                errorMsg = err
+                                topNotification.showError(err)
+                            }
+                        )
+                    } else {
+                        onSaveMealSystem(
+                            resolvedCount,
+                            slots,
+                            trimmedCustom,
+                            cycleStartDate,
+                            cycleEndDate,
+                            allowMemberSelfMeal,
+                            {
+                                isSaving = false
+                                topNotification.showSuccess(savedToastText)
+                            },
+                            { err ->
+                                isSaving = false
+                                errorMsg = err
+                                topNotification.showError(err)
+                            }
+                        )
+                    }
                 },
                 enabled = !isSaving,
                 shape = RoundedCornerShape(12.dp),
@@ -592,6 +860,240 @@ fun MealSystemScreen(
                 }
             }
         }
+
+        // Close Month & Carry Forward Card
+        if (onCloseCycle != null) {
+            item {
+                val (nextStart, nextEnd) = remember(initialCycle) {
+                    MessDateHelper.nextCycleDates(initialCycle)
+                }
+                val nextLabel = remember(nextStart, nextEnd, bn) {
+                    MessDateHelper.formatCycleLabel(nextStart, nextEnd, bn)
+                }
+                GlassCard(
+                    borderColor = PurpleGlow.copy(alpha = 0.45f),
+                    backgroundColor = Slate850,
+                    contentPadding = PaddingValues(12.dp),
+                    modifier = Modifier.testTag("close_month_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(PurpleGlow.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EventRepeat,
+                                contentDescription = str("close_month_title"),
+                                tint = PurpleGlowLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = str("close_month_title"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${str("next_cycle_label")}: $nextLabel",
+                                color = PurpleGlowLight,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { showCloseCycleSheet = true },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = PurpleGlow.copy(alpha = 0.22f),
+                                contentColor = PurpleGlowLight
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("close_month_open_sheet_button")
+                        ) {
+                            Text(str("close_month_btn"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCloseCycleSheet && onCloseCycle != null) {
+        val currentRange = remember(cycleStartDate, cycleEndDate, mess, bn) {
+            MessDateHelper.activeCycleRange(
+                mess?.copy(cycleStartDate = cycleStartDate, cycleEndDate = cycleEndDate),
+                isBengali = bn
+            )
+        }
+        val (nextStart, nextEnd) = remember(currentRange) {
+            MessDateHelper.nextCycleDates(currentRange)
+        }
+        val nextLabel = remember(nextStart, nextEnd, bn) {
+            MessDateHelper.formatCycleLabel(nextStart, nextEnd, bn)
+        }
+        val cycleMeals = remember(meals, currentRange) {
+            meals.filter { MessDateHelper.isDateInCycle(it.date, currentRange) }
+        }
+        val cycleDeposits = remember(deposits, currentRange) {
+            deposits.filter { !it.deleted && MessDateHelper.isDateInCycle(it.date, currentRange) }
+        }
+        val currentAdj = remember(cycleAdjustments, currentRange) {
+            cycleAdjustments.filter { it.cycleStartDate == currentRange.startDate }
+        }
+        val totalM = cycleMeals.sumOf { it.totalMeals }
+        val totalD = cycleDeposits.sumOf { it.amount }
+        val totalE = summary.totalExpenses
+        val rate = if (totalM > 0.0) totalE / totalM else summary.mealRate
+        val endingFund = (mess?.openingFundBalance ?: 0.0) + totalD - totalE
+        val cycleMembers = remember(members, currentRange, cycleMeals, cycleDeposits, currentAdj) {
+            MessDateHelper.resolveMembersForCycle(
+                members = members,
+                cycle = currentRange,
+                cycleMeals = cycleMeals,
+                cycleDeposits = cycleDeposits,
+                cycleAdjustments = currentAdj
+            )
+        }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val closedSuccessMsg = str("close_month_success")
+
+        ModalBottomSheet(
+            onDismissRequest = { if (!isClosingCycle) showCloseCycleSheet = false },
+            sheetState = sheetState,
+            containerColor = Slate900,
+            contentColor = TextPrimary,
+            modifier = Modifier.testTag("close_month_preview_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = str("close_month_title"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = PurpleGlowLight
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Slate850,
+                    border = BorderStroke(1.dp, Slate700),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(str("next_cycle_label"), color = TextSecondary, fontSize = 12.sp)
+                            Text(nextLabel, color = CyanGlowLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(str("ending_fund_label"), color = TextSecondary, fontSize = 12.sp)
+                            Text(
+                                text = "৳${"%.2f".format(Locale.US, endingFund)}",
+                                color = if (endingFund >= 0) EmeraldGlowLight else RoseGlow,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+
+                cycleMembers.forEach { m ->
+                    val carryIn = currentAdj.filter { it.memberUid == m.uid }.sumOf { it.amount }
+                    val mMeals = cycleMeals.filter { it.memberUid == m.uid }.sumOf { it.totalMeals }
+                    val mDep = cycleDeposits.filter { it.memberUid == m.uid }.sumOf { it.amount }
+                    val net = carryIn + mDep - (mMeals * rate)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(m.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = if (net >= 0) "+৳${"%.2f".format(Locale.US, net)}" else "-৳${"%.2f".format(Locale.US, -net)}",
+                            color = if (net >= 0) EmeraldGlowLight else RoseGlow,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showCloseCycleSheet = false },
+                        enabled = !isClosingCycle,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Slate700),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(str("cancel"), color = TextSecondary)
+                    }
+                    Button(
+                        onClick = {
+                            isClosingCycle = true
+                            onCloseCycle(
+                                nextStart,
+                                nextEnd,
+                                { count ->
+                                    isClosingCycle = false
+                                    showCloseCycleSheet = false
+                                    topNotification.showSuccess("$closedSuccessMsg ($count)")
+                                },
+                                { err ->
+                                    isClosingCycle = false
+                                    topNotification.showError(err)
+                                }
+                            )
+                        },
+                        enabled = !isClosingCycle,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PurpleGlow, contentColor = Color.White),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .heightIn(min = 48.dp)
+                            .testTag("close_month_confirm_button")
+                    ) {
+                        if (isClosingCycle) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Text(str("close_month_confirm"), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pickerTarget?.let { target ->
@@ -611,6 +1113,62 @@ fun MealSystemScreen(
                 pickerTarget = null
             }
         )
+    }
+}
+
+@Composable
+private fun CutoffHourStepperRow(
+    label: String,
+    hour24: Int,
+    isBengali: Boolean,
+    slotTag: String,
+    onChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            color = TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilledIconButton(
+                onClick = { onChange((hour24 - 1 + 24) % 24) },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Slate900, contentColor = TextPrimary),
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("cutoff_dec_$slotTag")
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "-", modifier = Modifier.size(15.dp))
+            }
+            Text(
+                text = MessDateHelper.formatCutoffHourLabel(hour24, isBengali),
+                color = CyanGlowLight,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(min = 52.dp)
+            )
+            FilledIconButton(
+                onClick = { onChange((hour24 + 1) % 24) },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = CyanGlow.copy(alpha = 0.2f), contentColor = CyanGlowLight),
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("cutoff_inc_$slotTag")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "+", modifier = Modifier.size(15.dp))
+            }
+        }
     }
 }
 

@@ -96,6 +96,12 @@ class MessRepository(
     private val _leaveRequests = MutableStateFlow<List<LeaveRequest>>(emptyList())
     val leaveRequests: StateFlow<List<LeaveRequest>> = _leaveRequests.asStateFlow()
 
+    private val _bazarRoster = MutableStateFlow<List<BazarDuty>>(emptyList())
+    val bazarRoster: StateFlow<List<BazarDuty>> = _bazarRoster.asStateFlow()
+
+    private val _cycleAdjustments = MutableStateFlow<List<CycleAdjustment>>(emptyList())
+    val cycleAdjustments: StateFlow<List<CycleAdjustment>> = _cycleAdjustments.asStateFlow()
+
     private val _isOffline = MutableStateFlow(false)
     val isOffline: StateFlow<Boolean> = _isOffline.asStateFlow()
 
@@ -233,6 +239,8 @@ class MessRepository(
         _backups.value = emptyList()
         _mealOffRequests.value = emptyList()
         _leaveRequests.value = emptyList()
+        _bazarRoster.value = emptyList()
+        _cycleAdjustments.value = emptyList()
         _roles.value = emptyList()
         _approvals.value = emptyList()
         _isOffline.value = false
@@ -752,6 +760,39 @@ class MessRepository(
                 }
         )
 
+        // 12. Bazar Roster subcollection
+        activeListeners.add(
+            messRef.collection("bazarRoster")
+                .whereArrayContains("memberUids", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, "messes/$messId/bazarRoster")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        _bazarRoster.value = snapshot.documents
+                            .mapNotNull { doc -> doc.toObject(BazarDuty::class.java)?.copy(id = doc.id) }
+                            .sortedBy { it.date }
+                    }
+                }
+        )
+
+        // 13. Cycle Carry-Forward Adjustments subcollection
+        activeListeners.add(
+            messRef.collection("cycleAdjustments")
+                .whereArrayContains("memberUids", uid)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, "messes/$messId/cycleAdjustments")
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        _cycleAdjustments.value = snapshot.documents
+                            .mapNotNull { doc -> doc.toObject(CycleAdjustment::class.java)?.copy(id = doc.id) }
+                    }
+                }
+        )
+
         syncMealReminders()
     }
 
@@ -1237,19 +1278,25 @@ class MessRepository(
             }
             val messRef = db.collection("messes").document(messId)
 
+            val targetMember = prevMembers.firstOrNull { it.uid == memberUid }
+            val isOfflineMember = targetMember?.isOffline == true || memberUid.startsWith("MEM_")
+
             val nowMillis = System.currentTimeMillis()
             val isDepartureStatus = newStatus == "LEFT" || newStatus == "SUSPENDED"
             val list = prevMembers.toMutableList()
             val index = list.indexOfFirst { it.uid == memberUid }
             if (index != -1) {
                 val currentMemberUids = mess.memberUids.toMutableSet().apply { add(ownerUid) }
-                if (newStatus == "ACTIVE") {
-                    currentMemberUids.add(memberUid)
-                } else if (newStatus == "REJECTED" || isDepartureStatus) {
-                    if (memberUid != ownerUid) currentMemberUids.remove(memberUid)
+                if (!isOfflineMember) {
+                    if (newStatus == "ACTIVE") {
+                        currentMemberUids.add(memberUid)
+                    } else if (newStatus == "REJECTED" || isDepartureStatus) {
+                        if (memberUid != ownerUid) currentMemberUids.remove(memberUid)
+                    }
                 }
                 val updatedMemberUids = currentMemberUids.toList()
                 val localDocMemberUids = when {
+                    isOfflineMember -> updatedMemberUids
                     newStatus == "ACTIVE" -> updatedMemberUids
                     isDepartureStatus -> (updatedMemberUids + ownerUid).filter { it != memberUid }.distinct()
                         .ifEmpty { listOf(ownerUid) }
@@ -1274,6 +1321,7 @@ class MessRepository(
                 "rejectionReason" to reason,
                 "leftAt" to if (isDepartureStatus) nowMillis else null,
                 "memberUids" to when {
+                    isOfflineMember -> resolvedActiveUids
                     newStatus == "ACTIVE" -> (resolvedActiveUids + memberUid).distinct()
                     isDepartureStatus -> activeMembersOnly
                     else -> listOf(ownerUid, memberUid).distinct()
@@ -1285,36 +1333,38 @@ class MessRepository(
             }
             messRef.collection("members").document(memberUid).update(memberDocUpdate).await()
 
-            val arrayOp = if (newStatus == "ACTIVE") {
-                FieldValue.arrayUnion(memberUid)
-            } else {
-                FieldValue.arrayRemove(memberUid)
-            }
-            val tsUpdate = mapOf(
-                "memberUids" to arrayOp,
-                "serverUpdatedAt" to FieldValue.serverTimestamp()
-            )
-            messRef.update(tsUpdate).await()
+            if (!isOfflineMember) {
+                val arrayOp = if (newStatus == "ACTIVE") {
+                    FieldValue.arrayUnion(memberUid)
+                } else {
+                    FieldValue.arrayRemove(memberUid)
+                }
+                val tsUpdate = mapOf(
+                    "memberUids" to arrayOp,
+                    "serverUpdatedAt" to FieldValue.serverTimestamp()
+                )
+                messRef.update(tsUpdate).await()
 
-            // Propagate access visibility to subcollections (excluding immutable auditLogs)
-            // Always constrain list queries by memberUids == ownerUid to satisfy Firestore rules
-            for (colName in listOf("members", "meals", "expenses", "deposits", "notices", "mealOffRequests", "leaveRequests")) {
-                val snap = messRef.collection(colName)
-                    .whereArrayContains("memberUids", ownerUid)
-                    .get()
-                    .await()
-                if (!snap.isEmpty) {
-                    val batch = db.batch()
-                    var hasWrites = false
-                    snap.documents.forEach { doc ->
-                        val skipDepartedMemberSelfDoc = colName == "members" && doc.id == memberUid && isDepartureStatus
-                        if (!skipDepartedMemberSelfDoc) {
-                            batch.update(doc.reference, tsUpdate)
-                            hasWrites = true
+                // Propagate access visibility to subcollections (excluding immutable auditLogs)
+                // Always constrain list queries by memberUids == ownerUid to satisfy Firestore rules
+                for (colName in listOf("members", "meals", "expenses", "deposits", "notices", "mealOffRequests", "leaveRequests", "bazarRoster", "cycleAdjustments")) {
+                    val snap = messRef.collection(colName)
+                        .whereArrayContains("memberUids", ownerUid)
+                        .get()
+                        .await()
+                    if (!snap.isEmpty) {
+                        val batch = db.batch()
+                        var hasWrites = false
+                        snap.documents.forEach { doc ->
+                            val skipDepartedMemberSelfDoc = colName == "members" && doc.id == memberUid && isDepartureStatus
+                            if (!skipDepartedMemberSelfDoc) {
+                                batch.update(doc.reference, tsUpdate)
+                                hasWrites = true
+                            }
                         }
-                    }
-                    if (hasWrites) {
-                        batch.commit().await()
+                        if (hasWrites) {
+                            batch.commit().await()
+                        }
                     }
                 }
             }
@@ -1342,6 +1392,205 @@ class MessRepository(
         return updateMemberStatus(memberUid, "LEFT", reason)
     }
 
+    // --- Admin Manual / Offline Member Creation (No Gmail or Code Required) ---
+    suspend fun addManualMember(
+        name: String,
+        phone: String = "",
+        address: String = "",
+        idDocType: String = "National ID",
+        idDocNumber: String = "",
+        photoUrl: String? = null,
+        openingDeposit: Double = 0.0
+    ): Result<MessMember> {
+        val prevMembers = _members.value
+        var currentPath = "messes"
+        return try {
+            val uid = requireUserId()
+            val mess = ensureActiveMess()
+            val isAdminUser = mess.ownerUid == uid ||
+                uid in mess.adminUids ||
+                _currentUserProfile.value?.role == "ADMIN"
+            if (!isAdminUser) {
+                return Result.failure(IllegalStateException("Only Mess Admins can add manual members."))
+            }
+            val cleanName = name.trim().take(120)
+            if (cleanName.isBlank()) {
+                return Result.failure(IllegalArgumentException("Please enter member name."))
+            }
+            if (openingDeposit < 0.0 || !openingDeposit.isFinite() || openingDeposit > 10_000_000.0) {
+                return Result.failure(IllegalArgumentException("Enter a valid opening deposit amount."))
+            }
+            val activeCount = prevMembers.count { it.status == "ACTIVE" }
+            if (activeCount >= mess.memberLimit) {
+                return Result.failure(IllegalStateException("Mess member limit (${mess.memberLimit}) reached."))
+            }
+
+            val ownerUid = mess.ownerUid
+            val memberUids = resolveMemberUids(ownerUid)
+            val memberUid = "MEM_" + UUID.randomUUID().toString().replace("-", "").take(10).uppercase(Locale.US)
+            val now = System.currentTimeMillis()
+            val cleanPhone = phone.trim().take(32)
+            val cleanAddr = address.trim().take(300)
+            val cleanDocType = idDocType.trim().ifBlank { "National ID" }.take(80)
+            val cleanDocNum = idDocNumber.trim().take(80)
+            val cleanPhoto = photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(65535)
+
+            val newMember = MessMember(
+                uid = memberUid,
+                messId = mess.id,
+                name = cleanName,
+                email = "",
+                phone = cleanPhone,
+                address = cleanAddr,
+                idDocType = cleanDocType,
+                idDocNumber = cleanDocNum,
+                photoUrl = cleanPhoto,
+                role = "MEMBER",
+                status = "ACTIVE",
+                isOffline = true,
+                joiningDate = now,
+                ownerUid = ownerUid,
+                memberUids = memberUids
+            )
+            _members.value = prevMembers + newMember
+
+            currentPath = "messes/${mess.id}/members/$memberUid"
+            val payload = cleanMap(
+                "uid" to memberUid,
+                "messId" to mess.id,
+                "ownerUid" to ownerUid,
+                "memberUids" to memberUids,
+                "name" to cleanName,
+                "phone" to cleanPhone.takeIf { it.isNotBlank() },
+                "address" to cleanAddr.takeIf { it.isNotBlank() },
+                "idDocType" to cleanDocType,
+                "idDocNumber" to cleanDocNum.takeIf { it.isNotBlank() },
+                "photoUrl" to cleanPhoto,
+                "role" to "MEMBER",
+                "status" to "ACTIVE",
+                "isOffline" to true,
+                "joiningDate" to now,
+                "serverCreatedAt" to FieldValue.serverTimestamp(),
+                "serverUpdatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("messes").document(mess.id)
+                .collection("members").document(memberUid)
+                .set(payload)
+                .await()
+
+            if (openingDeposit > 0.0) {
+                val actorName = _currentUserProfile.value?.fullName?.takeIf { it.isNotBlank() } ?: "Admin"
+                addDeposit(
+                    Deposit(
+                        messId = mess.id,
+                        memberUid = memberUid,
+                        memberName = cleanName,
+                        amount = openingDeposit,
+                        date = MessDateHelper.currentMessDateIso(),
+                        description = "Opening Deposit",
+                        recordedBy = actorName
+                    )
+                )
+            }
+
+            logAudit(
+                messId = mess.id,
+                action = "ADD_MANUAL_MEMBER",
+                module = "MEMBER",
+                targetId = memberUid,
+                newValues = cleanName,
+                reason = "Offline member added by Admin"
+            )
+            Result.success(newMember)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _members.value = prevMembers
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(toFriendlyFirestoreException(e, "Failed to add member"))
+        }
+    }
+
+    suspend fun updateManualMember(
+        memberUid: String,
+        name: String,
+        phone: String = "",
+        address: String = "",
+        idDocType: String = "National ID",
+        idDocNumber: String = "",
+        photoUrl: String? = null
+    ): Result<Unit> {
+        val prevMembers = _members.value
+        var currentPath = "messes"
+        return try {
+            val uid = requireUserId()
+            val mess = ensureActiveMess()
+            val isAdminUser = mess.ownerUid == uid ||
+                uid in mess.adminUids ||
+                _currentUserProfile.value?.role == "ADMIN"
+            if (!isAdminUser) {
+                return Result.failure(IllegalStateException("Only Mess Admins can edit member details."))
+            }
+            val cleanName = name.trim().take(120)
+            if (cleanName.isBlank()) {
+                return Result.failure(IllegalArgumentException("Please enter member name."))
+            }
+            val cleanPhone = phone.trim().take(32)
+            val cleanAddr = address.trim().take(300)
+            val cleanDocType = idDocType.trim().ifBlank { "National ID" }.take(80)
+            val cleanDocNum = idDocNumber.trim().take(80)
+            val cleanPhoto = photoUrl?.trim()?.takeIf { it.isNotBlank() }?.take(65535)
+
+            _members.value = prevMembers.map { m ->
+                if (m.uid == memberUid) {
+                    m.copy(
+                        name = cleanName,
+                        phone = cleanPhone,
+                        address = cleanAddr,
+                        idDocType = cleanDocType,
+                        idDocNumber = cleanDocNum,
+                        photoUrl = cleanPhoto ?: m.photoUrl
+                    )
+                } else {
+                    m
+                }
+            }
+
+            currentPath = "messes/${mess.id}/members/$memberUid"
+            val updates = mutableMapOf<String, Any>(
+                "name" to cleanName,
+                "phone" to cleanPhone.ifBlank { FieldValue.delete() },
+                "address" to cleanAddr.ifBlank { FieldValue.delete() },
+                "idDocType" to cleanDocType,
+                "idDocNumber" to cleanDocNum.ifBlank { FieldValue.delete() },
+                "serverUpdatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanPhoto != null) {
+                updates["photoUrl"] = cleanPhoto
+            }
+            db.collection("messes").document(mess.id)
+                .collection("members").document(memberUid)
+                .update(updates)
+                .await()
+
+            logAudit(
+                messId = mess.id,
+                action = "UPDATE_MANUAL_MEMBER",
+                module = "MEMBER",
+                targetId = memberUid,
+                newValues = cleanName,
+                reason = "Admin updated member details"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _members.value = prevMembers
+            handleFirestoreError(e, OperationType.UPDATE, currentPath)
+            Result.failure(toFriendlyFirestoreException(e, "Failed to update member details"))
+        }
+    }
+
     // --- Mess Management (Meal System & Cycle Schedule Configuration) ---
     suspend fun updateMealSystem(
         mealCountPerDay: Int,
@@ -1349,7 +1598,14 @@ class MessRepository(
         customMealName: String,
         cycleStartDate: String = "",
         cycleEndDate: String = "",
-        allowMemberSelfMeal: Boolean = _currentMess.value?.allowMemberSelfMeal ?: true
+        allowMemberSelfMeal: Boolean = _currentMess.value?.allowMemberSelfMeal ?: true,
+        lowFundAlertEnabled: Boolean = _currentMess.value?.lowFundAlertEnabled ?: true,
+        lowFundThreshold: Double = _currentMess.value?.lowFundThreshold ?: 1000.0,
+        mealCutoffEnabled: Boolean = _currentMess.value?.mealCutoffEnabled ?: false,
+        breakfastCutoffHour: Int = _currentMess.value?.breakfastCutoffHour ?: 7,
+        lunchCutoffHour: Int = _currentMess.value?.lunchCutoffHour ?: 11,
+        dinnerCutoffHour: Int = _currentMess.value?.dinnerCutoffHour ?: 17,
+        customCutoffHour: Int = _currentMess.value?.customCutoffHour ?: 15
     ): Result<Unit> {
         val uid = getCurrentUid() ?: return Result.failure(IllegalStateException("Please sign in first"))
         val mess = _currentMess.value ?: return Result.failure(IllegalStateException("No active mess found"))
@@ -1370,6 +1626,11 @@ class MessRepository(
         val derivedStartDay = com.example.util.MessDateHelper.parseIsoCalendar(cleanStart)
             ?.get(java.util.Calendar.DAY_OF_MONTH)
             ?: 1
+        val cleanThreshold = if (lowFundThreshold.isFinite()) lowFundThreshold.coerceIn(0.0, 10_000_000.0) else 1000.0
+        val cleanBreakfastCutoff = breakfastCutoffHour.coerceIn(0, 23)
+        val cleanLunchCutoff = lunchCutoffHour.coerceIn(0, 23)
+        val cleanDinnerCutoff = dinnerCutoffHour.coerceIn(0, 23)
+        val cleanCustomCutoff = customCutoffHour.coerceIn(0, 23)
 
         val previousMess = mess
         val updatedMess = mess.copy(
@@ -1379,7 +1640,14 @@ class MessRepository(
             cycleStartDate = cleanStart,
             cycleEndDate = cleanEnd,
             monthStartDay = derivedStartDay,
-            allowMemberSelfMeal = allowMemberSelfMeal
+            allowMemberSelfMeal = allowMemberSelfMeal,
+            lowFundAlertEnabled = lowFundAlertEnabled,
+            lowFundThreshold = cleanThreshold,
+            mealCutoffEnabled = mealCutoffEnabled,
+            breakfastCutoffHour = cleanBreakfastCutoff,
+            lunchCutoffHour = cleanLunchCutoff,
+            dinnerCutoffHour = cleanDinnerCutoff,
+            customCutoffHour = cleanCustomCutoff
         )
         _currentMess.value = updatedMess
 
@@ -1394,6 +1662,13 @@ class MessRepository(
                     "cycleEndDate" to cleanEnd,
                     "monthStartDay" to derivedStartDay,
                     "allowMemberSelfMeal" to allowMemberSelfMeal,
+                    "lowFundAlertEnabled" to lowFundAlertEnabled,
+                    "lowFundThreshold" to cleanThreshold,
+                    "mealCutoffEnabled" to mealCutoffEnabled,
+                    "breakfastCutoffHour" to cleanBreakfastCutoff,
+                    "lunchCutoffHour" to cleanLunchCutoff,
+                    "dinnerCutoffHour" to cleanDinnerCutoff,
+                    "customCutoffHour" to cleanCustomCutoff,
                     "serverUpdatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1550,7 +1825,7 @@ class MessRepository(
                 batch.commit().await()
             }
 
-            for (colName in listOf("meals", "expenses", "deposits", "notices", "mealOffRequests", "leaveRequests")) {
+            for (colName in listOf("meals", "expenses", "deposits", "notices", "mealOffRequests", "leaveRequests", "bazarRoster", "cycleAdjustments")) {
                 val snap = messRef.collection(colName)
                     .whereArrayContains("memberUids", callerUid)
                     .get()
@@ -1732,8 +2007,12 @@ class MessRepository(
     private fun resolveMemberUids(ownerUid: String): List<String> {
         val ordered = linkedSetOf<String>()
         if (isValidDocId(ownerUid)) ordered.add(ownerUid)
-        _currentMess.value?.memberUids?.filter { isValidDocId(it) }?.forEach { ordered.add(it) }
-        _members.value.filter { it.status == "ACTIVE" && isValidDocId(it.uid) }.forEach { ordered.add(it.uid) }
+        _currentMess.value?.memberUids
+            ?.filter { isValidDocId(it) && !it.startsWith("MEM_") }
+            ?.forEach { ordered.add(it) }
+        _members.value
+            .filter { it.status == "ACTIVE" && !it.isOffline && !it.uid.startsWith("MEM_") && isValidDocId(it.uid) }
+            .forEach { ordered.add(it.uid) }
         return ordered.take(100)
     }
 
@@ -1749,7 +2028,8 @@ class MessRepository(
             val cleanDate = MessDateHelper.normalizeIsoDate(entry.date)
                 ?: return Result.failure(IllegalArgumentException("Invalid meal date."))
             val ownerUid = mess.ownerUid
-            val memberUids = (resolveMemberUids(ownerUid) + entry.memberUid)
+            val extraMemberUid = entry.memberUid.takeUnless { it.startsWith("MEM_") }
+            val memberUids = (resolveMemberUids(ownerUid) + listOfNotNull(extraMemberUid))
                 .filter { isValidDocId(it) }
                 .distinct()
                 .take(100)
@@ -1884,6 +2164,9 @@ class MessRepository(
             val memberUids = (resolveMemberUids(ownerUid) + uid).distinct()
 
             val targetDate = dateOverride ?: MessDateHelper.currentMessDateIso()
+            if (!isMessAdminUser && MessDateHelper.isSlotPastCutoff(mess, slot.name, targetDate)) {
+                return Result.failure(IllegalStateException("Meal cut-off time has passed for today."))
+            }
             if (optedIn && MessDateHelper.isSlotApprovedOff(_mealOffRequests.value, uid, targetDate, slot.name)) {
                 return Result.failure(IllegalStateException("This meal is locked OFF by an approved Meal Off Request."))
             }
@@ -2134,7 +2417,10 @@ class MessRepository(
                     timestamp = now,
                     ownerUid = existingEntry?.ownerUid?.takeIf { it.isNotBlank() } ?: ownerUid,
                     memberUids = (existingEntry?.memberUids?.takeIf { it.isNotEmpty() } ?: memberUids)
-                        .let { (it + member.uid + ownerUid).distinct() }
+                        .let { base ->
+                            val extras = listOfNotNull(member.uid.takeUnless { member.isOffline || it.startsWith("MEM_") }, ownerUid)
+                            (base + extras).distinct()
+                        }
                 )
 
                 val idx = optimisticList.indexOfFirst {
@@ -2236,10 +2522,11 @@ class MessRepository(
             val normalizedSlots = activeSlots.map { it.uppercase() }.toSet()
                 .ifEmpty { setOf("BREAKFAST", "LUNCH", "DINNER") }
             val anyEligibleSlot = normalizedSlots.any { slot ->
-                !MessDateHelper.isSlotApprovedOff(_mealOffRequests.value, uid, date, slot)
+                !MessDateHelper.isSlotApprovedOff(_mealOffRequests.value, uid, date, slot) &&
+                    (isMessAdminUser || !MessDateHelper.isSlotPastCutoff(mess, slot, date))
             }
             if (!anyEligibleSlot) {
-                return Result.failure(IllegalStateException("All meals on $date are locked OFF by an approved Meal Off Request."))
+                return Result.failure(IllegalStateException("No open meal slots left to turn ON for $date."))
             }
 
             val messId = mess.id
@@ -2263,8 +2550,9 @@ class MessRepository(
             val baseEntry = remoteEntry ?: cachedExisting
 
             fun selfSlotValue(slotKey: String, existingVal: Double): Double {
-                if (slotKey !in normalizedSlots) return 0.0
+                if (slotKey !in normalizedSlots) return existingVal
                 if (MessDateHelper.isSlotApprovedOff(_mealOffRequests.value, uid, date, slotKey)) return 0.0
+                if (!isMessAdminUser && MessDateHelper.isSlotPastCutoff(mess, slotKey, date)) return existingVal
                 return 1.0
             }
 
@@ -3000,7 +3288,8 @@ class MessRepository(
                 ?: return Result.failure(IllegalArgumentException("Please select a valid deposit date."))
 
             val ownerUid = mess.ownerUid
-            val memberUids = (resolveMemberUids(ownerUid) + deposit.memberUid)
+            val extraMemberUid = deposit.memberUid.takeUnless { it.startsWith("MEM_") }
+            val memberUids = (resolveMemberUids(ownerUid) + listOfNotNull(extraMemberUid))
                 .filter { isValidDocId(it) }
                 .distinct()
                 .take(100)
@@ -3326,6 +3615,431 @@ class MessRepository(
         }
     }
 
+    // --- Bazar Duty Roster ---
+    suspend fun saveBazarDuty(
+        date: String,
+        memberUid: String,
+        note: String? = null
+    ): Result<BazarDuty> {
+        val previous = _bazarRoster.value
+        var currentPath = "messes"
+        return try {
+            val uid = requireUserId()
+            val mess = ensureActiveMess()
+            val isAdminUser = mess.ownerUid == uid ||
+                uid in mess.adminUids ||
+                _currentUserProfile.value?.role == "ADMIN"
+            if (!isAdminUser) {
+                return Result.failure(IllegalStateException("Only Mess Admins can assign bazar duties."))
+            }
+            val cleanDate = MessDateHelper.normalizeIsoDate(date)
+                ?: return Result.failure(IllegalArgumentException("Please pick a valid date."))
+            if (!isValidDocId(memberUid)) {
+                return Result.failure(IllegalArgumentException("Please select a valid member."))
+            }
+            val targetMember = _members.value.firstOrNull { it.uid == memberUid }
+                ?: return Result.failure(IllegalArgumentException("Selected member not found."))
+            val ownerUid = mess.ownerUid
+            val memberUids = resolveMemberUids(ownerUid)
+            val actorName = _currentUserProfile.value?.fullName?.takeIf { it.isNotBlank() } ?: "Admin"
+            val dutyId = "BZ_$cleanDate"
+            val existing = previous.firstOrNull { it.id == dutyId || it.date == cleanDate }
+            val cleanNote = note?.trim()?.takeIf { it.isNotBlank() }?.take(300)
+            val now = System.currentTimeMillis()
+            val duty = BazarDuty(
+                id = dutyId,
+                messId = mess.id,
+                date = cleanDate,
+                memberUid = targetMember.uid,
+                memberName = targetMember.name.ifBlank { "Member" }.take(120),
+                completed = if (existing?.memberUid == targetMember.uid) existing.completed else false,
+                note = cleanNote,
+                updatedBy = actorName.take(120),
+                timestamp = now,
+                ownerUid = ownerUid,
+                memberUids = memberUids
+            )
+            _bazarRoster.value = (previous.filterNot { it.id == dutyId || it.date == cleanDate } + duty)
+                .sortedBy { it.date }
+
+            currentPath = "messes/${mess.id}/bazarRoster/$dutyId"
+            val docRef = db.collection("messes").document(mess.id).collection("bazarRoster").document(dutyId)
+            val remoteSnap = docRef.get().await()
+            if (remoteSnap.exists()) {
+                docRef.update(
+                    cleanMap(
+                        "date" to duty.date,
+                        "memberUid" to duty.memberUid,
+                        "memberName" to duty.memberName,
+                        "completed" to duty.completed,
+                        "note" to (duty.note ?: FieldValue.delete()),
+                        "updatedBy" to duty.updatedBy,
+                        "timestamp" to duty.timestamp,
+                        "serverUpdatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    cleanMap(
+                        "messId" to mess.id,
+                        "ownerUid" to ownerUid,
+                        "memberUids" to memberUids,
+                        "date" to duty.date,
+                        "memberUid" to duty.memberUid,
+                        "memberName" to duty.memberName,
+                        "completed" to duty.completed,
+                        "note" to duty.note,
+                        "updatedBy" to duty.updatedBy,
+                        "timestamp" to duty.timestamp,
+                        "serverCreatedAt" to FieldValue.serverTimestamp(),
+                        "serverUpdatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            logAudit(
+                messId = mess.id,
+                action = "ASSIGN_BAZAR_DUTY",
+                module = "BAZAR",
+                targetId = dutyId,
+                newValues = "${duty.date} • ${duty.memberName}",
+                reason = "Bazar duty assigned"
+            )
+            Result.success(duty)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _bazarRoster.value = previous
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(toFriendlyFirestoreException(e, "Failed to assign bazar duty"))
+        }
+    }
+
+    suspend fun autoAssignBazarRoster(
+        startDate: String,
+        days: Int = 7
+    ): Result<Int> {
+        val previous = _bazarRoster.value
+        var currentPath = "messes"
+        return try {
+            val uid = requireUserId()
+            val mess = ensureActiveMess()
+            val isAdminUser = mess.ownerUid == uid ||
+                uid in mess.adminUids ||
+                _currentUserProfile.value?.role == "ADMIN"
+            if (!isAdminUser) {
+                return Result.failure(IllegalStateException("Only Mess Admins can rotate bazar duties."))
+            }
+            val cleanStart = MessDateHelper.normalizeIsoDate(startDate)
+                ?: return Result.failure(IllegalArgumentException("Invalid start date."))
+            val plan = MessDateHelper.bazarRotationPlan(
+                members = _members.value,
+                startDate = cleanStart,
+                days = days,
+                existingRoster = previous
+            )
+            if (plan.isEmpty()) {
+                return Result.failure(IllegalStateException("No active members found to assign."))
+            }
+            val ownerUid = mess.ownerUid
+            val memberUids = resolveMemberUids(ownerUid)
+            val actorName = _currentUserProfile.value?.fullName?.takeIf { it.isNotBlank() } ?: "Admin"
+            val now = System.currentTimeMillis()
+
+            val col = db.collection("messes").document(mess.id).collection("bazarRoster")
+            val optimistic = previous.toMutableList()
+            val toWrite = mutableListOf<BazarDuty>()
+            plan.forEach { (dateIso, member) ->
+                val dutyId = "BZ_$dateIso"
+                val duty = BazarDuty(
+                    id = dutyId,
+                    messId = mess.id,
+                    date = dateIso,
+                    memberUid = member.uid,
+                    memberName = member.name.ifBlank { "Member" }.take(120),
+                    completed = false,
+                    updatedBy = actorName.take(120),
+                    timestamp = now,
+                    ownerUid = ownerUid,
+                    memberUids = memberUids
+                )
+                optimistic.removeAll { it.id == dutyId || it.date == dateIso }
+                optimistic.add(duty)
+                toWrite.add(duty)
+            }
+            _bazarRoster.value = optimistic.sortedBy { it.date }
+
+            currentPath = "messes/${mess.id}/bazarRoster"
+            toWrite.forEach { duty ->
+                val docRef = col.document(duty.id)
+                val snap = docRef.get().await()
+                if (snap.exists()) {
+                    docRef.update(
+                        cleanMap(
+                            "date" to duty.date,
+                            "memberUid" to duty.memberUid,
+                            "memberName" to duty.memberName,
+                            "completed" to false,
+                            "updatedBy" to duty.updatedBy,
+                            "timestamp" to duty.timestamp,
+                            "serverUpdatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        cleanMap(
+                            "messId" to mess.id,
+                            "ownerUid" to ownerUid,
+                            "memberUids" to memberUids,
+                            "date" to duty.date,
+                            "memberUid" to duty.memberUid,
+                            "memberName" to duty.memberName,
+                            "completed" to false,
+                            "updatedBy" to duty.updatedBy,
+                            "timestamp" to duty.timestamp,
+                            "serverCreatedAt" to FieldValue.serverTimestamp(),
+                            "serverUpdatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            logAudit(
+                messId = mess.id,
+                action = "AUTO_ASSIGN_BAZAR",
+                module = "BAZAR",
+                targetId = cleanStart,
+                newValues = "${toWrite.size} days rotated from $cleanStart",
+                reason = "Auto-rotated bazar schedule"
+            )
+            Result.success(toWrite.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _bazarRoster.value = previous
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(toFriendlyFirestoreException(e, "Failed to assign bazar schedule"))
+        }
+    }
+
+    suspend fun toggleBazarCompleted(dutyId: String, completed: Boolean): Result<Unit> {
+        val previous = _bazarRoster.value
+        val target = previous.firstOrNull { it.id == dutyId }
+            ?: return Result.failure(IllegalArgumentException("Duty not found."))
+        return try {
+            val uid = requireUserId()
+            val mess = ensureActiveMess()
+            val isAdminUser = mess.ownerUid == uid ||
+                uid in mess.adminUids ||
+                _currentUserProfile.value?.role == "ADMIN"
+            if (!isAdminUser && target.memberUid != uid) {
+                return Result.failure(IllegalStateException("Only Admin or assigned member can update this duty."))
+            }
+            val actorName = (_currentUserProfile.value?.fullName?.takeIf { it.isNotBlank() } ?: "Member").take(120)
+            val now = System.currentTimeMillis()
+            _bazarRoster.value = previous.map {
+                if (it.id == dutyId) it.copy(completed = completed, updatedBy = actorName, timestamp = now) else it
+            }
+            db.collection("messes").document(mess.id)
+                .collection("bazarRoster").document(dutyId)
+                .update(
+                    cleanMap(
+                        "completed" to completed,
+                        "updatedBy" to actorName,
+                        "timestamp" to now,
+                        "serverUpdatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _bazarRoster.value = previous
+            handleFirestoreError(e, OperationType.UPDATE, "messes/${target.messId}/bazarRoster/$dutyId")
+            Result.failure(toFriendlyFirestoreException(e, "Failed to update bazar status"))
+        }
+    }
+
+    suspend fun deleteBazarDuty(dutyId: String): Result<Unit> {
+        val previous = _bazarRoster.value
+        val target = previous.firstOrNull { it.id == dutyId }
+            ?: return Result.failure(IllegalArgumentException("Duty not found."))
+        return try {
+            val mess = ensureActiveMess()
+            _bazarRoster.value = previous.filterNot { it.id == dutyId }
+            db.collection("messes").document(mess.id)
+                .collection("bazarRoster").document(dutyId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _bazarRoster.value = previous
+            handleFirestoreError(e, OperationType.DELETE, "messes/${target.messId}/bazarRoster/$dutyId")
+            Result.failure(toFriendlyFirestoreException(e, "Failed to remove bazar duty"))
+        }
+    }
+
+    // --- Month Closing & Balance Carry Forward ---
+    suspend fun closeCycleAndCarryForward(
+        nextStartDate: String,
+        nextEndDate: String
+    ): Result<Int> {
+        val prevMess = _currentMess.value
+        val prevAdjustments = _cycleAdjustments.value
+        var currentPath = "messes"
+        return try {
+            val uid = requireUserId()
+            val mess = ensureActiveMess()
+            val isAdminUser = mess.ownerUid == uid ||
+                uid in mess.adminUids ||
+                _currentUserProfile.value?.role == "ADMIN"
+            if (!isAdminUser) {
+                return Result.failure(IllegalStateException("Only Mess Admins can close the billing cycle."))
+            }
+            val cleanNextStart = MessDateHelper.normalizeIsoDate(nextStartDate)
+                ?: return Result.failure(IllegalArgumentException("Invalid next cycle start date."))
+            val cleanNextEnd = MessDateHelper.normalizeIsoDate(nextEndDate)
+                ?: return Result.failure(IllegalArgumentException("Invalid next cycle end date."))
+            if (cleanNextEnd < cleanNextStart) {
+                return Result.failure(IllegalArgumentException("End date must be on or after start date."))
+            }
+
+            val currentCycle = MessDateHelper.activeCycleRange(mess)
+            val cycleMeals = _meals.value.filter { MessDateHelper.isDateInCycle(it.date, currentCycle) }
+            val cycleExpenses = _expenses.value.filter { MessDateHelper.isDateInCycle(it.date, currentCycle) }
+            val activeDeposits = _deposits.value.filter { !it.deleted && MessDateHelper.isDateInCycle(it.date, currentCycle) }
+            val currentAdjustments = prevAdjustments.filter { it.cycleStartDate == currentCycle.startDate }
+
+            val totalM = cycleMeals.sumOf { it.totalMeals }
+            val totalE = cycleExpenses.sumOf { it.amount }
+            val totalD = activeDeposits.sumOf { it.amount }
+            val rate = if (totalM > 0.0) totalE / totalM else 0.0
+            val endingFund = kotlin.math.round((mess.openingFundBalance + totalD - totalE) * 100.0) / 100.0
+
+            val participants = MessDateHelper.resolveMembersForCycle(
+                members = _members.value,
+                cycle = currentCycle,
+                cycleMeals = cycleMeals,
+                cycleDeposits = activeDeposits,
+                cycleAdjustments = currentAdjustments
+            )
+
+            val ownerUid = mess.ownerUid
+            val memberUids = resolveMemberUids(ownerUid)
+            val actorName = (_currentUserProfile.value?.fullName?.takeIf { it.isNotBlank() } ?: "Admin").take(120)
+            val now = System.currentTimeMillis()
+            val nextStartDay = MessDateHelper.parseIsoCalendar(cleanNextStart)
+                ?.get(java.util.Calendar.DAY_OF_MONTH)
+                ?: 1
+
+            val newAdjustments = mutableListOf<CycleAdjustment>()
+            participants.forEach { member ->
+                val carryIn = currentAdjustments.filter { it.memberUid == member.uid }.sumOf { it.amount }
+                val mMeals = cycleMeals.filter { it.memberUid == member.uid }.sumOf { it.totalMeals }
+                val mDep = activeDeposits.filter { it.memberUid == member.uid }.sumOf { it.amount }
+                val net = kotlin.math.round((carryIn + mDep - mMeals * rate) * 100.0) / 100.0
+                if (kotlin.math.abs(net) >= 0.01) {
+                    val adjId = "CA_${cleanNextStart}_${member.uid}".take(128)
+                    newAdjustments.add(
+                        CycleAdjustment(
+                            id = adjId,
+                            messId = mess.id,
+                            cycleStartDate = cleanNextStart,
+                            memberUid = member.uid,
+                            memberName = member.name.ifBlank { "Member" }.take(120),
+                            amount = net,
+                            fromCycleLabel = currentCycle.label.take(120),
+                            note = "Carry forward",
+                            createdBy = actorName,
+                            timestamp = now,
+                            ownerUid = ownerUid,
+                            memberUids = memberUids
+                        )
+                    )
+                }
+            }
+
+            currentPath = "messes/${mess.id}/cycleAdjustments"
+            val adjCol = db.collection("messes").document(mess.id).collection("cycleAdjustments")
+            newAdjustments.forEach { adj ->
+                val docRef = adjCol.document(adj.id)
+                val snap = docRef.get().await()
+                if (snap.exists()) {
+                    docRef.update(
+                        cleanMap(
+                            "amount" to adj.amount,
+                            "memberName" to adj.memberName,
+                            "fromCycleLabel" to adj.fromCycleLabel,
+                            "note" to adj.note,
+                            "createdBy" to adj.createdBy,
+                            "timestamp" to adj.timestamp,
+                            "serverUpdatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        cleanMap(
+                            "messId" to mess.id,
+                            "ownerUid" to ownerUid,
+                            "memberUids" to memberUids,
+                            "cycleStartDate" to adj.cycleStartDate,
+                            "memberUid" to adj.memberUid,
+                            "memberName" to adj.memberName,
+                            "amount" to adj.amount,
+                            "fromCycleLabel" to adj.fromCycleLabel,
+                            "note" to adj.note,
+                            "createdBy" to adj.createdBy,
+                            "timestamp" to adj.timestamp,
+                            "serverCreatedAt" to FieldValue.serverTimestamp(),
+                            "serverUpdatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            currentPath = "messes/${mess.id}"
+            db.collection("messes").document(mess.id).update(
+                cleanMap(
+                    "openingFundBalance" to endingFund,
+                    "cycleStartDate" to cleanNextStart,
+                    "cycleEndDate" to cleanNextEnd,
+                    "monthStartDay" to nextStartDay,
+                    "serverUpdatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val nextAdjList = prevAdjustments.filterNot { adj -> newAdjustments.any { it.id == adj.id } } + newAdjustments
+            _cycleAdjustments.value = nextAdjList
+            _currentMess.value = mess.copy(
+                openingFundBalance = endingFund,
+                cycleStartDate = cleanNextStart,
+                cycleEndDate = cleanNextEnd,
+                monthStartDay = nextStartDay
+            )
+
+            logAudit(
+                messId = mess.id,
+                action = "CLOSE_CYCLE",
+                module = "MESS",
+                targetId = cleanNextStart,
+                previousValues = "${currentCycle.label} • Fund ৳${"%.2f".format(Locale.US, endingFund)}",
+                newValues = "$cleanNextStart..$cleanNextEnd (${newAdjustments.size} carried)",
+                reason = "Month closed and balances carried forward"
+            )
+            Result.success(newAdjustments.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _currentMess.value = prevMess
+            _cycleAdjustments.value = prevAdjustments
+            handleFirestoreError(e, OperationType.WRITE, currentPath)
+            Result.failure(toFriendlyFirestoreException(e, "Failed to close cycle"))
+        }
+    }
+
     // --- Financial Calculations (Non-negotiable formulas) ---
     fun calculateTotalMeals(): Double = _meals.value.sumOf { it.totalMeals }
     fun calculateTotalExpenses(): Double = _expenses.value.sumOf { it.amount }
@@ -3352,8 +4066,15 @@ class MessRepository(
     fun calculateMemberMealCost(memberUid: String): Double =
         calculateMemberMeals(memberUid) * calculateMealRate()
 
+    fun calculateMemberCarryForward(memberUid: String): Double {
+        val activeStart = MessDateHelper.activeCycleRange(_currentMess.value).startDate
+        return _cycleAdjustments.value
+            .filter { it.cycleStartDate == activeStart && it.memberUid == memberUid }
+            .sumOf { it.amount }
+    }
+
     fun calculateMemberNetBalance(memberUid: String): Double =
-        calculateMemberDeposits(memberUid) - calculateMemberMealCost(memberUid)
+        calculateMemberCarryForward(memberUid) + calculateMemberDeposits(memberUid) - calculateMemberMealCost(memberUid)
 
     private fun generateSecretKey(): String {
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

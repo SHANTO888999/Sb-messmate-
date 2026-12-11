@@ -188,4 +188,91 @@ class ExampleUnitTest {
     val yesterday = MessDateHelper.dateOffsetIso(-1, dec1Noon)
     assertEquals("2026-11-30", yesterday)
   }
+
+  @Test
+  fun mealCutoff_nextCycleDates_bazarRotation_carryForward_andShareText_workAccurately() {
+    val messWithCutoff = com.example.data.model.Mess(
+      id = "m1",
+      name = "Star Mess",
+      mealCutoffEnabled = true,
+      breakfastCutoffHour = 7,
+      lunchCutoffHour = 11,
+      dinnerCutoffHour = 17,
+      customCutoffHour = 15
+    )
+
+    fun tsAt(day: Int, hour: Int): Long = Calendar.getInstance().apply {
+      set(2026, Calendar.DECEMBER, day, hour, 0, 0)
+      set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    // Before 11 AM -> Lunch open; at 11 AM -> Lunch locked; at 1 AM (same mess day after rollover at 5 AM) -> effective hour 25 -> locked!
+    assertFalse(MessDateHelper.isSlotPastCutoff(messWithCutoff, "LUNCH", "2026-12-10", tsAt(10, 10)))
+    assertTrue(MessDateHelper.isSlotPastCutoff(messWithCutoff, "LUNCH", "2026-12-10", tsAt(10, 11)))
+    assertTrue(MessDateHelper.isSlotPastCutoff(messWithCutoff, "DINNER", "2026-12-10", tsAt(11, 1)))
+    assertFalse(MessDateHelper.isSlotPastCutoff(messWithCutoff, "DINNER", "2026-12-11", tsAt(10, 20)))
+    assertFalse(MessDateHelper.isSlotPastCutoff(messWithCutoff.copy(mealCutoffEnabled = false), "LUNCH", "2026-12-10", tsAt(10, 12)))
+
+    // Next cycle rollover: full month & custom span
+    val novCycle = com.example.util.MessBillingCycle("2026-11-01", "2026-11-30", "November 2026", true)
+    assertEquals("2026-12-01" to "2026-12-31", MessDateHelper.nextCycleDates(novCycle))
+
+    val customCycle = com.example.util.MessBillingCycle("2026-11-10", "2026-12-09", "Custom", true)
+    assertEquals("2026-12-10" to "2027-01-08", MessDateHelper.nextCycleDates(customCycle))
+
+    // Bazar 7-day round-robin picks up right after last existing assignment
+    val m1 = MessMember(uid = "u1", name = "Arafat", status = "ACTIVE", joiningDate = 100L)
+    val m2 = MessMember(uid = "u2", name = "Babu", status = "ACTIVE", joiningDate = 200L, isOffline = true)
+    val m3 = MessMember(uid = "u3", name = "Choton", status = "ACTIVE", joiningDate = 300L)
+    val prevDuty = com.example.data.model.BazarDuty(id = "2026-12-09", date = "2026-12-09", memberUid = "u1", memberName = "Arafat")
+    val plan = MessDateHelper.bazarRotationPlan(listOf(m1, m2, m3), "2026-12-10", days = 4, existingRoster = listOf(prevDuty))
+    assertEquals(listOf("2026-12-10" to "u2", "2026-12-11" to "u3", "2026-12-12" to "u1", "2026-12-13" to "u2"), plan.map { it.first to it.second.uid })
+
+    // Cycle adjustments bring carried-forward members into resolveMembersForCycle
+    val adj = com.example.data.model.CycleAdjustment(
+      id = "2026-12-01_u_cf",
+      messId = "m1",
+      cycleStartDate = "2026-12-01",
+      memberUid = "u_cf",
+      memberName = "Carry Member",
+      amount = 240.0
+    )
+    val decCycle = com.example.util.MessBillingCycle("2026-12-01", "2026-12-31", "December 2026", true)
+    val resolved = MessDateHelper.resolveMembersForCycle(
+      members = listOf(m1),
+      cycle = decCycle,
+      cycleMeals = emptyList(),
+      cycleDeposits = emptyList(),
+      cycleAdjustments = listOf(adj)
+    )
+    assertTrue(resolved.any { it.uid == "u_cf" && it.name == "Carry Member" })
+
+    // Text formatters produce clean readable strings
+    val cookTxt = MessDateHelper.formatCookHeadcountShareText(
+      messName = "Star Mess",
+      dateIso = "2026-12-10",
+      enabledSlots = listOf("BREAKFAST", "LUNCH", "DINNER"),
+      customMealName = "",
+      slotCounts = mapOf("BREAKFAST" to 4.0, "LUNCH" to 6.0, "DINNER" to 5.0),
+      totalMeals = 15.0,
+      isBengali = false
+    )
+    assertTrue(cookTxt.contains("Star Mess"))
+    assertTrue(cookTxt.contains("Total Meals: 15"))
+
+    val personalTxt = MessDateHelper.formatPersonalSummaryShareText(
+      messName = "Star Mess",
+      periodLabel = "December 2026",
+      memberName = "Babu",
+      memberMeals = 10.0,
+      mealRate = 55.0,
+      mealCost = 550.0,
+      memberDeposits = 500.0,
+      carryForward = 200.0,
+      netBalance = 150.0,
+      isBengali = false
+    )
+    assertTrue(personalTxt.contains("Carried Forward: +৳200.00"))
+    assertTrue(personalTxt.contains("Advance (To Receive): ৳150.00"))
+  }
 }

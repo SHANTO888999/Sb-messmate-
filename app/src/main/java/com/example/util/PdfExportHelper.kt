@@ -50,7 +50,8 @@ object PdfExportHelper {
         meals: List<MealEntry>,
         deposits: List<Deposit>,
         isBengali: Boolean,
-        periodLabel: String? = null
+        periodLabel: String? = null,
+        carryForwards: Map<String, Double> = emptyMap()
     ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
         try {
@@ -194,7 +195,8 @@ object PdfExportHelper {
 
             val activityUids = (
                 meals.filter { it.totalMeals > 0.0 && it.memberUid.isNotBlank() }.map { it.memberUid } +
-                    deposits.filter { !it.deleted && it.memberUid.isNotBlank() }.map { it.memberUid }
+                    deposits.filter { !it.deleted && it.memberUid.isNotBlank() }.map { it.memberUid } +
+                    carryForwards.filterValues { it != 0.0 }.keys
                 ).toSet()
             val knownMembers = members.filter { it.status == "ACTIVE" || it.uid in activityUids }
             val knownUids = knownMembers.map { it.uid }.toSet()
@@ -225,8 +227,9 @@ object PdfExportHelper {
                     }
                     val mMeals = meals.filter { it.memberUid == m.uid }.sumOf { it.totalMeals }
                     val mDeposits = deposits.filter { !it.deleted && it.memberUid == m.uid }.sumOf { it.amount }
+                    val mCarry = carryForwards[m.uid] ?: 0.0
                     val mCost = mMeals * mealRate
-                    val net = mDeposits - mCost
+                    val net = mCarry + mDeposits - mCost
 
                     val rowRect = RectF(MARGIN_X, y, MARGIN_X + CONTENT_WIDTH, y + 24f)
                     if (index % 2 == 1) {
@@ -280,7 +283,8 @@ object PdfExportHelper {
         netBalance: Double,
         deposits: List<Deposit>,
         isBengali: Boolean,
-        periodLabel: String? = null
+        periodLabel: String? = null,
+        carryForward: Double = 0.0
     ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
         try {
@@ -359,7 +363,8 @@ object PdfExportHelper {
             y += 14f
 
             // Personal Summary Card
-            val cardHeight = 148f
+            val hasCarry = carryForward != 0.0
+            val cardHeight = if (hasCarry) 168f else 148f
             val cardRect = RectF(MARGIN_X, y, MARGIN_X + CONTENT_WIDTH, y + cardHeight)
             canvas.drawRoundRect(cardRect, 8f, 8f, cardBgPaint)
             canvas.drawRoundRect(cardRect, 8f, 8f, borderPaint)
@@ -384,7 +389,15 @@ object PdfExportHelper {
 
             canvas.drawText(if (isBengali) "আমার মোট জমা:" else "My Total Deposits:", lx, sy, labelPaint)
             canvas.drawText("BDT ${"%.2f".format(Locale.US, memberDeposits)}", rx, sy, valueBoldPaint)
-            sy += 22f
+            sy += 20f
+
+            if (hasCarry) {
+                val sign = if (carryForward >= 0) "+" else "-"
+                canvas.drawText(if (isBengali) "পূর্বের ব্যালেন্স:" else "Carried Forward:", lx, sy, labelPaint)
+                canvas.drawText("${sign}BDT ${"%.2f".format(Locale.US, kotlin.math.abs(carryForward))}", rx, sy, valueBoldPaint)
+                sy += 20f
+            }
+            sy += 2f
 
             canvas.drawLine(lx, sy - 8f, MARGIN_X + CONTENT_WIDTH - 16f, sy - 8f, borderPaint)
             val statusTitle = if (netBalance >= 0) {

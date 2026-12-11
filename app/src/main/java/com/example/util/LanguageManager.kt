@@ -467,7 +467,58 @@ class LanguageState {
             "error_invalid_date" to mapOf(AppLanguage.ENGLISH to "Please pick a valid date (YYYY-MM-DD).", AppLanguage.BENGALI to "সঠিক তারিখ নির্বাচন করুন।"),
             "date_outside_cycle_warning" to mapOf(AppLanguage.ENGLISH to "This date falls outside the current cycle, so it will show under that month's cycle.", AppLanguage.BENGALI to "এই তারিখটি চলতি মেয়াদের বাইরে, তাই এটি ওই মাসের হিসাবে যুক্ত হবে।"),
             "pick_date" to mapOf(AppLanguage.ENGLISH to "Select Date", AppLanguage.BENGALI to "তারিখ নির্বাচন"),
-            "saving_dots" to mapOf(AppLanguage.ENGLISH to "Saving...", AppLanguage.BENGALI to "সংরক্ষণ হচ্ছে...")
+            "saving_dots" to mapOf(AppLanguage.ENGLISH to "Saving...", AppLanguage.BENGALI to "সংরক্ষণ হচ্ছে..."),
+
+            // Manual / Offline Member Management
+            "add_member_btn" to mapOf(AppLanguage.ENGLISH to "Add Member", AppLanguage.BENGALI to "সদস্য যোগ"),
+            "add_manual_member_title" to mapOf(AppLanguage.ENGLISH to "Add Member", AppLanguage.BENGALI to "নতুন সদস্য যোগ"),
+            "edit_member_title" to mapOf(AppLanguage.ENGLISH to "Edit Member", AppLanguage.BENGALI to "তথ্য পরিবর্তন"),
+            "edit_btn" to mapOf(AppLanguage.ENGLISH to "Edit", AppLanguage.BENGALI to "এডিট"),
+            "offline_member_badge" to mapOf(AppLanguage.ENGLISH to "No App", AppLanguage.BENGALI to "অফলাইন"),
+            "no_email_label" to mapOf(AppLanguage.ENGLISH to "No Gmail", AppLanguage.BENGALI to "জিমেইল নেই"),
+            "opening_deposit_optional" to mapOf(AppLanguage.ENGLISH to "Opening Deposit (৳, Optional)", AppLanguage.BENGALI to "শুরুর জমা (৳, ঐচ্ছিক)"),
+            "member_added_msg" to mapOf(AppLanguage.ENGLISH to "Member added!", AppLanguage.BENGALI to "সদস্য যুক্ত হয়েছে!"),
+            "member_updated_msg" to mapOf(AppLanguage.ENGLISH to "Member updated!", AppLanguage.BENGALI to "তথ্য আপডেট হয়েছে!"),
+            "error_enter_name" to mapOf(AppLanguage.ENGLISH to "Enter member name.", AppLanguage.BENGALI to "সদস্যের নাম লিখুন।"),
+
+            // Bazar Duty Roster
+            "bazar_duty_title" to mapOf(AppLanguage.ENGLISH to "Bazar Duty", AppLanguage.BENGALI to "বাজারের পালা"),
+            "bazar_manage" to mapOf(AppLanguage.ENGLISH to "Manage", AppLanguage.BENGALI to "সেট করুন"),
+            "bazar_auto_7d" to mapOf(AppLanguage.ENGLISH to "Auto 7 Days", AppLanguage.BENGALI to "৭ দিন অটো"),
+            "bazar_done" to mapOf(AppLanguage.ENGLISH to "Done", AppLanguage.BENGALI to "সম্পন্ন"),
+            "bazar_pending" to mapOf(AppLanguage.ENGLISH to "Pending", AppLanguage.BENGALI to "বাকি"),
+            "bazar_unassigned" to mapOf(AppLanguage.ENGLISH to "Unassigned", AppLanguage.BENGALI to "নির্ধারিত নয়"),
+            "bazar_assigned_saved" to mapOf(AppLanguage.ENGLISH to "Bazar duty saved!", AppLanguage.BENGALI to "বাজারের পালা সেভ হয়েছে!"),
+            "bazar_auto_assigned" to mapOf(AppLanguage.ENGLISH to "7-day roster updated!", AppLanguage.BENGALI to "৭ দিনের তালিকা তৈরি হয়েছে!"),
+            "bazar_assign_date" to mapOf(AppLanguage.ENGLISH to "Date", AppLanguage.BENGALI to "তারিখ"),
+            "bazar_note_optional" to mapOf(AppLanguage.ENGLISH to "Note (Optional)", AppLanguage.BENGALI to "নোট (ঐচ্ছিক)"),
+            "bazar_remove_duty" to mapOf(AppLanguage.ENGLISH to "Clear", AppLanguage.BENGALI to "মুছুন"),
+
+            // Cook Headcount & Share Text
+            "cook_headcount_title" to mapOf(AppLanguage.ENGLISH to "Meal Count", AppLanguage.BENGALI to "মোট মিল সংখ্যা"),
+            "share_text" to mapOf(AppLanguage.ENGLISH to "Share", AppLanguage.BENGALI to "শেয়ার"),
+
+            // Meal Cut-off Time
+            "meal_cutoff_title" to mapOf(AppLanguage.ENGLISH to "Meal Cut-off Time", AppLanguage.BENGALI to "মিল বন্ধের সময়"),
+            "meal_cutoff_on" to mapOf(AppLanguage.ENGLISH to "Locked after cutoff", AppLanguage.BENGALI to "সময়ের পর বন্ধ"),
+            "meal_cutoff_off" to mapOf(AppLanguage.ENGLISH to "Open anytime", AppLanguage.BENGALI to "যেকোনো সময় চালু"),
+            "cutoff_locked_badge" to mapOf(AppLanguage.ENGLISH to "Closed", AppLanguage.BENGALI to "সময় শেষ"),
+
+            // Low Fund Alert
+            "low_fund_alert_title" to mapOf(AppLanguage.ENGLISH to "Low Fund Alert", AppLanguage.BENGALI to "তহবিল সতর্কতা"),
+            "low_fund_on" to mapOf(AppLanguage.ENGLISH to "Show alert on Home", AppLanguage.BENGALI to "হোমে সতর্কতা দেখাবে"),
+            "low_fund_off" to mapOf(AppLanguage.ENGLISH to "Alert off", AppLanguage.BENGALI to "সতর্কতা বন্ধ"),
+            "low_fund_threshold_label" to mapOf(AppLanguage.ENGLISH to "Minimum Fund (৳)", AppLanguage.BENGALI to "সর্বনিম্ন তহবিল (৳)"),
+            "low_fund_warning_banner" to mapOf(AppLanguage.ENGLISH to "Low Fund", AppLanguage.BENGALI to "তহবিল কম"),
+
+            // Month Closing & Carry Forward
+            "close_month_title" to mapOf(AppLanguage.ENGLISH to "Close Month & Carry Forward", AppLanguage.BENGALI to "মাস ক্লোজ ও ব্যালেন্স ট্রান্সফার"),
+            "close_month_btn" to mapOf(AppLanguage.ENGLISH to "Close Month", AppLanguage.BENGALI to "মাস ক্লোজ করুন"),
+            "close_month_confirm" to mapOf(AppLanguage.ENGLISH to "Confirm Close", AppLanguage.BENGALI to "নিশ্চিত করুন"),
+            "next_cycle_label" to mapOf(AppLanguage.ENGLISH to "Next Cycle", AppLanguage.BENGALI to "পরবর্তী মেয়াদ"),
+            "ending_fund_label" to mapOf(AppLanguage.ENGLISH to "Ending Fund", AppLanguage.BENGALI to "শেষ তহবিল"),
+            "carried_forward" to mapOf(AppLanguage.ENGLISH to "Carried Forward", AppLanguage.BENGALI to "পূর্বের ব্যালেন্স"),
+            "close_month_success" to mapOf(AppLanguage.ENGLISH to "Month closed!", AppLanguage.BENGALI to "মাস ক্লোজ সম্পন্ন!")
         )
     }
 }

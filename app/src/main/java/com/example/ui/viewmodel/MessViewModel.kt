@@ -81,6 +81,8 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
     val backups = repository.backups
     val mealOffRequests = repository.mealOffRequests
     val leaveRequests = repository.leaveRequests
+    val bazarRoster = repository.bazarRoster
+    val cycleAdjustments = repository.cycleAdjustments
     val isOffline = repository.isOffline
 
     private val _isSyncingSession = MutableStateFlow(false)
@@ -159,12 +161,14 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
 
     // Computed financial summary updated dynamically for the active Mess billing cycle
     val financialSummary: StateFlow<FinancialSummary> = combine(
-        currentMess, members, meals, expenses, deposits
-    ) { mess, memberList, mealList, expenseList, depositList ->
+        combine(currentMess, members, meals) { mess, memberList, mealList -> Triple(mess, memberList, mealList) },
+        combine(expenses, deposits, cycleAdjustments) { expenseList, depositList, adjustmentList -> Triple(expenseList, depositList, adjustmentList) }
+    ) { (mess, memberList, mealList), (expenseList, depositList, adjustmentList) ->
         val activeCycle = MessDateHelper.activeCycleRange(mess)
         val cycleMeals = mealList.filter { MessDateHelper.isDateInCycle(it.date, activeCycle) }
         val cycleExpenses = expenseList.filter { MessDateHelper.isDateInCycle(it.date, activeCycle) }
         val activeDeposits = depositList.filter { !it.deleted && MessDateHelper.isDateInCycle(it.date, activeCycle) }
+        val activeAdjustments = adjustmentList.filter { it.cycleStartDate == activeCycle.startDate }
 
         val activeCount = memberList.count { it.status == "ACTIVE" }
         val pendingCount = memberList.count { it.status == "PENDING" }
@@ -182,13 +186,15 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         val cycleParticipantUids = (
             memberList.filter { it.status == "ACTIVE" }.map { it.uid } +
                 cycleMeals.filter { it.totalMeals > 0.0 }.map { it.memberUid } +
-                activeDeposits.map { it.memberUid }
+                activeDeposits.map { it.memberUid } +
+                activeAdjustments.filter { it.amount != 0.0 }.map { it.memberUid }
             ).filter { it.isNotBlank() }.distinct()
         cycleParticipantUids.forEach { uid ->
+            val mCarry = activeAdjustments.filter { it.memberUid == uid }.sumOf { it.amount }
             val mMeals = cycleMeals.filter { it.memberUid == uid }.sumOf { it.totalMeals }
             val mDeposits = activeDeposits.filter { it.memberUid == uid }.sumOf { it.amount }
             val mCost = mMeals * rate
-            val net = mDeposits - mCost
+            val net = mCarry + mDeposits - mCost
             if (net < 0) outstanding += (-net) else advance += net
         }
 
@@ -365,6 +371,58 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addManualMember(
+        name: String,
+        phone: String = "",
+        address: String = "",
+        idDocType: String = "National ID",
+        idDocNumber: String = "",
+        photoUrl: String? = null,
+        openingDeposit: Double = 0.0,
+        onSuccess: (MessMember) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.addManualMember(
+                name = name,
+                phone = phone,
+                address = address,
+                idDocType = idDocType,
+                idDocNumber = idDocNumber,
+                photoUrl = photoUrl,
+                openingDeposit = openingDeposit
+            )
+            res.onSuccess { onSuccess(it) }
+            res.onFailure { onError(it.localizedMessage ?: "Failed to add member") }
+        }
+    }
+
+    fun updateManualMember(
+        memberUid: String,
+        name: String,
+        phone: String = "",
+        address: String = "",
+        idDocType: String = "National ID",
+        idDocNumber: String = "",
+        photoUrl: String? = null,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateManualMember(
+                memberUid = memberUid,
+                name = name,
+                phone = phone,
+                address = address,
+                idDocType = idDocType,
+                idDocNumber = idDocNumber,
+                photoUrl = photoUrl
+            )
+            res.onSuccess { onSuccess() }
+            res.onFailure { onError(it.localizedMessage ?: "Failed to update member") }
+        }
+    }
+
     fun updateMealSystem(
         mealCountPerDay: Int,
         enabledMealSlots: List<String>,
@@ -372,6 +430,13 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         cycleStartDate: String = "",
         cycleEndDate: String = "",
         allowMemberSelfMeal: Boolean = currentMess.value?.allowMemberSelfMeal ?: true,
+        lowFundAlertEnabled: Boolean = currentMess.value?.lowFundAlertEnabled ?: true,
+        lowFundThreshold: Double = currentMess.value?.lowFundThreshold ?: 1000.0,
+        mealCutoffEnabled: Boolean = currentMess.value?.mealCutoffEnabled ?: false,
+        breakfastCutoffHour: Int = currentMess.value?.breakfastCutoffHour ?: 7,
+        lunchCutoffHour: Int = currentMess.value?.lunchCutoffHour ?: 11,
+        dinnerCutoffHour: Int = currentMess.value?.dinnerCutoffHour ?: 17,
+        customCutoffHour: Int = currentMess.value?.customCutoffHour ?: 15,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
@@ -382,10 +447,80 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
                 customMealName = customMealName,
                 cycleStartDate = cycleStartDate,
                 cycleEndDate = cycleEndDate,
-                allowMemberSelfMeal = allowMemberSelfMeal
+                allowMemberSelfMeal = allowMemberSelfMeal,
+                lowFundAlertEnabled = lowFundAlertEnabled,
+                lowFundThreshold = lowFundThreshold,
+                mealCutoffEnabled = mealCutoffEnabled,
+                breakfastCutoffHour = breakfastCutoffHour,
+                lunchCutoffHour = lunchCutoffHour,
+                dinnerCutoffHour = dinnerCutoffHour,
+                customCutoffHour = customCutoffHour
             )
             res.onSuccess { onSuccess() }
             res.onFailure { onError(it.localizedMessage ?: "Failed to update mess settings") }
+        }
+    }
+
+    fun saveBazarDuty(
+        date: String,
+        memberUid: String,
+        note: String? = null,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveBazarDuty(date, memberUid, note)
+            res.onSuccess { onSuccess() }
+            res.onFailure { onError(it.localizedMessage ?: "Failed to save bazar duty") }
+        }
+    }
+
+    fun autoAssignBazarRoster(
+        startDate: String,
+        days: Int = 7,
+        onSuccess: (Int) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.autoAssignBazarRoster(startDate, days)
+            res.onSuccess { onSuccess(it) }
+            res.onFailure { onError(it.localizedMessage ?: "Failed to auto-assign bazar duties") }
+        }
+    }
+
+    fun toggleBazarCompleted(
+        dutyId: String,
+        completed: Boolean,
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.toggleBazarCompleted(dutyId, completed)
+            res.onFailure { onError(it.localizedMessage ?: "Failed to update bazar status") }
+        }
+    }
+
+    fun deleteBazarDuty(
+        dutyId: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.deleteBazarDuty(dutyId)
+            res.onSuccess { onSuccess() }
+            res.onFailure { onError(it.localizedMessage ?: "Failed to remove bazar duty") }
+        }
+    }
+
+    fun closeCycleAndCarryForward(
+        nextStartDate: String,
+        nextEndDate: String,
+        onSuccess: (Int) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.closeCycleAndCarryForward(nextStartDate, nextEndDate)
+            res.onSuccess { onSuccess(it) }
+            res.onFailure { onError(it.localizedMessage ?: "Failed to close cycle") }
         }
     }
 

@@ -1114,6 +1114,154 @@ test("LeaveRequest rules: member creates PENDING leave request, cannot self-appr
   );
 });
 
+test("Offline manual member, bazarRoster, cycleAdjustments, and cutoff/lowFund settings rules work cleanly", async () => {
+  const OTHER_UID = "ordinary_member_004";
+  await seedMessAndInvite([MEMBER_UID, OTHER_UID]);
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+
+  // Admin can add offline manual member with empty email & isOffline: true
+  await assertSucceeds(
+    adminDb.collection("messes").doc(MESS_ID).collection("members").doc("manual_001").set({
+      uid: "manual_001",
+      messId: MESS_ID,
+      ownerUid: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID, OTHER_UID],
+      name: "Offline Karim",
+      email: "",
+      phone: "01799000000",
+      address: "Room 5",
+      role: "MEMBER",
+      status: "ACTIVE",
+      isOffline: true,
+      serverCreatedAt: serverTs(adminDb),
+      serverUpdatedAt: serverTs(adminDb),
+    })
+  );
+
+  // Member cannot add an offline manual member
+  await assertFails(
+    memberDb.collection("messes").doc(MESS_ID).collection("members").doc("manual_bad").set({
+      uid: "manual_bad",
+      messId: MESS_ID,
+      ownerUid: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID, OTHER_UID],
+      name: "Bad Offline",
+      email: "",
+      role: "MEMBER",
+      status: "ACTIVE",
+      isOffline: true,
+      serverCreatedAt: serverTs(memberDb),
+      serverUpdatedAt: serverTs(memberDb),
+    })
+  );
+
+  // Admin can update lowFund & mealCutoff fields on mess doc
+  await assertSucceeds(
+    adminDb.collection("messes").doc(MESS_ID).update({
+      lowFundAlertEnabled: true,
+      lowFundThreshold: 1200,
+      mealCutoffEnabled: true,
+      breakfastCutoffHour: 7,
+      lunchCutoffHour: 11,
+      dinnerCutoffHour: 17,
+      customCutoffHour: 15,
+      serverUpdatedAt: serverTs(adminDb),
+    })
+  );
+
+  // Admin creates bazarRoster assignment for MEMBER_UID
+  const dutyRef = adminDb.collection("messes").doc(MESS_ID).collection("bazarRoster").doc("2026-12-10");
+  await assertSucceeds(
+    dutyRef.set({
+      id: "2026-12-10",
+      messId: MESS_ID,
+      ownerUid: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID, OTHER_UID],
+      date: "2026-12-10",
+      memberUid: MEMBER_UID,
+      memberName: "Legit Member",
+      note: "Fresh fish",
+      completed: false,
+      updatedBy: "Admin User",
+      timestamp: 1733790000000,
+      serverCreatedAt: serverTs(adminDb),
+      serverUpdatedAt: serverTs(adminDb),
+    })
+  );
+
+  // Non-assigned member cannot toggle or reassign duty
+  await assertFails(
+    otherDb.collection("messes").doc(MESS_ID).collection("bazarRoster").doc("2026-12-10").update({
+      completed: true,
+      serverUpdatedAt: serverTs(otherDb),
+    })
+  );
+
+  // Assigned member (MEMBER_UID) can mark own duty completed, cannot reassign memberUid
+  await assertFails(
+    memberDb.collection("messes").doc(MESS_ID).collection("bazarRoster").doc("2026-12-10").update({
+      memberUid: OTHER_UID,
+      serverUpdatedAt: serverTs(memberDb),
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("messes").doc(MESS_ID).collection("bazarRoster").doc("2026-12-10").update({
+      completed: true,
+      updatedBy: "Legit Member",
+      timestamp: 1733800000000,
+      serverUpdatedAt: serverTs(memberDb),
+    })
+  );
+
+  // Admin creates cycleAdjustments, members can query matching memberUids, members/outsiders cannot write
+  await assertSucceeds(
+    adminDb.collection("messes").doc(MESS_ID).collection("cycleAdjustments").doc("2026-12-01_manual_001").set({
+      id: "2026-12-01_manual_001",
+      messId: MESS_ID,
+      ownerUid: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID, OTHER_UID],
+      cycleStartDate: "2026-12-01",
+      memberUid: "manual_001",
+      memberName: "Offline Karim",
+      amount: 325.5,
+      fromCycleLabel: "Nov 2026",
+      note: "Carry forward",
+      createdBy: "Admin User",
+      timestamp: 1733800000000,
+      serverCreatedAt: serverTs(adminDb),
+      serverUpdatedAt: serverTs(adminDb),
+    })
+  );
+  await assertFails(
+    memberDb.collection("messes").doc(MESS_ID).collection("cycleAdjustments").doc("2026-12-01_fake").set({
+      id: "2026-12-01_fake",
+      messId: MESS_ID,
+      ownerUid: ADMIN_UID,
+      memberUids: [ADMIN_UID, MEMBER_UID, OTHER_UID],
+      cycleStartDate: "2026-12-01",
+      memberUid: MEMBER_UID,
+      memberName: "Hack",
+      amount: 9999,
+      serverCreatedAt: serverTs(memberDb),
+      serverUpdatedAt: serverTs(memberDb),
+    })
+  );
+  await assertSucceeds(
+    memberDb.collection("messes").doc(MESS_ID).collection("cycleAdjustments")
+      .where("memberUids", "array-contains", MEMBER_UID)
+      .get()
+  );
+  await assertFails(
+    outsiderDb.collection("messes").doc(MESS_ID).collection("cycleAdjustments")
+      .where("memberUids", "array-contains", MEMBER_UID)
+      .get()
+  );
+});
+
+
 
 
 

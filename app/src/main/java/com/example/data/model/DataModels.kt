@@ -42,7 +42,14 @@ data class Mess(
     val customMealName: String = "",
     val cycleStartDate: String = "",
     val cycleEndDate: String = "",
-    val allowMemberSelfMeal: Boolean = true
+    val allowMemberSelfMeal: Boolean = true,
+    val lowFundAlertEnabled: Boolean = true,
+    val lowFundThreshold: Double = 1000.0,
+    val mealCutoffEnabled: Boolean = false,
+    val breakfastCutoffHour: Int = 7,
+    val lunchCutoffHour: Int = 11,
+    val dinnerCutoffHour: Int = 17,
+    val customCutoffHour: Int = 15
 )
 
 @IgnoreExtraProperties
@@ -69,6 +76,7 @@ data class MessMember(
     val photoUrl: String? = null,
     val role: String = "MEMBER",
     val status: String = "ACTIVE", // "ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"
+    val isOffline: Boolean = false,
     val joiningDate: Long = System.currentTimeMillis(),
     val leftAt: Long? = null,
     val rejectionReason: String? = null,
@@ -246,6 +254,37 @@ data class LeaveRequest(
     val reviewedAt: Long? = null,
     val rejectionReason: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
+)
+
+@IgnoreExtraProperties
+data class BazarDuty(
+    val id: String = "",
+    val messId: String = "",
+    val date: String = "",
+    val memberUid: String = "",
+    val memberName: String = "",
+    val completed: Boolean = false,
+    val note: String? = null,
+    val updatedBy: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
+)
+
+@IgnoreExtraProperties
+data class CycleAdjustment(
+    val id: String = "",
+    val messId: String = "",
+    val cycleStartDate: String = "",
+    val memberUid: String = "",
+    val memberName: String = "",
+    val amount: Double = 0.0,
+    val fromCycleLabel: String? = null,
+    val note: String? = null,
+    val createdBy: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
     val ownerUid: String = "",
     val memberUids: List<String> = emptyList()
 )

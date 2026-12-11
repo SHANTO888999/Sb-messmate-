@@ -2233,4 +2233,247 @@ class MainActivityFlowTest {
         composeRule.waitForIdle()
         assertEquals("Graduating", capturedLeaveReason)
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun adminManualOfflineMember_lowFundBanner_andBazarRoster_workEndToEnd() {
+        val todayIso = com.example.util.MessDateHelper.currentMessDateIso()
+        val sampleMess = Mess(
+            id = "m1",
+            name = "Star Mess",
+            ownerUid = "u1",
+            address = "Dhaka",
+            lowFundAlertEnabled = true,
+            lowFundThreshold = 1000.0
+        )
+        val adminMember = MessMember(uid = "u1", messId = "m1", name = "Admin", role = "ADMIN", status = "ACTIVE")
+        val offlineMember = MessMember(
+            uid = "offline_1",
+            messId = "m1",
+            name = "Rony Bhai",
+            email = "",
+            phone = "01799001122",
+            role = "MEMBER",
+            status = "ACTIVE",
+            isOffline = true
+        )
+        val adminProfile = UserProfile(uid = "u1", fullName = "Admin", email = "a@test.com", role = "ADMIN", status = "ACTIVE", currentMessId = "m1")
+
+        var capturedManualName = ""
+        var capturedOpeningDep = 0.0
+        var autoAssignedDays = 0
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLanguage provides LanguageState()) {
+                MyApplicationTheme {
+                    AdminDashboardScreen(
+                        mess = sampleMess,
+                        currentProfile = adminProfile,
+                        summary = com.example.ui.viewmodel.FinancialSummary(
+                            totalActiveMembers = 2,
+                            fundBalance = 400.0
+                        ),
+                        members = listOf(adminMember, offlineMember),
+                        meals = emptyList(),
+                        expenses = emptyList(),
+                        deposits = emptyList(),
+                        notices = emptyList(),
+                        auditLogs = emptyList(),
+                        backups = emptyList(),
+                        bazarRoster = listOf(
+                            com.example.data.model.BazarDuty(
+                                id = todayIso,
+                                messId = "m1",
+                                date = todayIso,
+                                memberUid = "offline_1",
+                                memberName = "Rony Bhai",
+                                note = "Buy rice",
+                                completed = false
+                            )
+                        ),
+                        onAddManualMember = { name, _, _, _, _, _, openingDep, onSuccess, _ ->
+                            capturedManualName = name
+                            capturedOpeningDep = openingDep
+                            onSuccess()
+                        },
+                        onAutoAssignBazar = { _, days, onSuccess, _ ->
+                            autoAssignedDays = days
+                            onSuccess(days)
+                        },
+                        onSignOut = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Low fund alert banner & Bazar duty card displayed on Admin Overview
+        composeRule.onNodeWithTag("admin_low_fund_alert_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("bazar_duty_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("bazar_done_toggle_$todayIso").assertIsDisplayed()
+
+        // Open Bazar Manage sheet -> tap Auto 7 Days
+        composeRule.onNodeWithTag("bazar_manage_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bazar_manage_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("bazar_auto_assign_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(7, autoAssignedDays)
+
+        // Open Residents -> verify offline member badge + create another manual offline member
+        composeRule.onNodeWithTag("dashboard_top_left_profile_avatar").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_members_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("offline_member_badge_offline_1", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("add_manual_member_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("add_manual_member_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("manual_member_name_input").performScrollTo().performTextInput("Kader Mia")
+        composeRule.onNodeWithTag("manual_member_phone_input").performScrollTo().performTextInput("01712340000")
+        composeRule.onNodeWithTag("manual_member_deposit_input").performScrollTo().performTextInput("1200")
+        composeRule.onNodeWithTag("save_manual_member_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Kader Mia", capturedManualName)
+        assertEquals(1200.0, capturedOpeningDep, 0.001)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun cookHeadcount_cutoffLock_ledgerCarryForward_andCloseMonthPreview_renderAndWork() {
+        val messToday = com.example.util.MessDateHelper.currentMessDateIso()
+        val calPast = com.example.util.MessDateHelper.parseIsoCalendar(messToday)!!.apply {
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val yesterdayIso = com.example.util.MessDateHelper.formatIso(calPast)
+        val activeCycle = com.example.util.MessDateHelper.activeCycleRange(null)
+
+        val messWithCutoff = Mess(
+            id = "m1",
+            name = "Star Mess",
+            ownerUid = "u1",
+            mealCutoffEnabled = true,
+            breakfastCutoffHour = 7,
+            lunchCutoffHour = 11,
+            dinnerCutoffHour = 17
+        )
+        val resident = MessMember(uid = "u2", messId = "m1", name = "Karim", role = "MEMBER", status = "ACTIVE")
+        val residentProfile = UserProfile(uid = "u2", fullName = "Karim", email = "k@test.com", role = "MEMBER", status = "ACTIVE", currentMessId = "m1")
+        val meals = listOf(
+            com.example.data.model.MealEntry(
+                id = "${messToday}_u2",
+                messId = "m1",
+                date = messToday,
+                memberUid = "u2",
+                memberName = "Karim",
+                breakfast = 1.0,
+                lunch = 2.0,
+                dinner = 1.0,
+                totalMeals = 4.0
+            )
+        )
+        val carryAdjustment = com.example.data.model.CycleAdjustment(
+            id = "${activeCycle.startDate}_u2",
+            messId = "m1",
+            cycleStartDate = activeCycle.startDate,
+            memberUid = "u2",
+            memberName = "Karim",
+            amount = 250.0
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLanguage provides LanguageState()) {
+                MyApplicationTheme {
+                    MemberDashboardScreen(
+                        currentMember = resident,
+                        currentProfile = residentProfile,
+                        mess = messWithCutoff,
+                        meals = meals,
+                        expenses = emptyList(),
+                        deposits = emptyList(),
+                        notices = emptyList(),
+                        allMembers = listOf(resident),
+                        cycleAdjustments = listOf(carryAdjustment),
+                        onSignOut = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Carry forward 250 reflected on Member Home Balance Card -> To Receive ৳250.00
+        composeRule.onNodeWithTag("member_balance_to_receive_amount", useUnmergedTree = true)
+            .assertTextContains("250.00", substring = true)
+
+        // Open Meals tab -> cook headcount summary card & share button + cutoff schedule banner visible
+        composeRule.onNodeWithTag("bottom_nav_meal").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cook_headcount_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("meals_share_text_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("member_cutoff_schedule_banner").assertIsDisplayed()
+
+        // Selecting yesterday locks past slots when mealCutoffEnabled=true
+        composeRule.onNodeWithTag("meal_week_day_$yesterdayIso").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("meal_pill_LUNCH_u2").assertIsNotEnabled()
+
+        // Switch to Ledger sub-tab inside Meal -> Share Text button is visible & carry-forward shows
+        composeRule.onNodeWithTag("member_meals_mode_ledger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ledger_personal_list")
+            .performScrollToNode(hasTestTag("ledger_share_text_button"))
+        composeRule.onNodeWithTag("ledger_share_text_button").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp")
+    fun closeMonthPreviewSheet_opensAndTriggersCloseCycleCallback() {
+        val activeCycle = com.example.util.MessDateHelper.activeCycleRange(null)
+        val mess = Mess(id = "m1", name = "Star Mess", ownerUid = "u1")
+        val resident = MessMember(uid = "u2", messId = "m1", name = "Karim", role = "MEMBER", status = "ACTIVE")
+        val carryAdjustment = com.example.data.model.CycleAdjustment(
+            id = "${activeCycle.startDate}_u2",
+            messId = "m1",
+            cycleStartDate = activeCycle.startDate,
+            memberUid = "u2",
+            memberName = "Karim",
+            amount = 250.0
+        )
+        var closedNextPair: Pair<String, String>? = null
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLanguage provides LanguageState()) {
+                MyApplicationTheme {
+                    com.example.ui.screens.MealSystemScreen(
+                        mess = mess,
+                        onSaveMealSystem = { _, _, _, _, _, _, onSuccess, _ -> onSuccess() },
+                        summary = com.example.ui.viewmodel.FinancialSummary(
+                            totalActiveMembers = 1,
+                            fundBalance = 250.0
+                        ),
+                        members = listOf(resident),
+                        meals = emptyList(),
+                        deposits = emptyList(),
+                        cycleAdjustments = listOf(carryAdjustment),
+                        onCloseCycle = { nextStart, nextEnd, onSuccess, _ ->
+                            closedNextPair = nextStart to nextEnd
+                            onSuccess(1)
+                        }
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("meal_system_screen")
+            .performScrollToNode(hasTestTag("close_month_open_sheet_button"))
+        composeRule.onNodeWithTag("close_month_open_sheet_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("close_month_preview_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_month_confirm_button").performClick()
+        composeRule.waitForIdle()
+        assertNotNull(closedNextPair)
+    }
 }

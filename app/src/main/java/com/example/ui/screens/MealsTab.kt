@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +40,7 @@ import com.example.util.LocalLanguage
 import com.example.util.MessBillingCycle
 import com.example.util.MessDateHelper
 import com.example.util.MessDayItem
+import com.example.util.ShareTextHelper
 import com.example.util.isBengali
 import com.example.util.str
 import kotlinx.coroutines.delay
@@ -102,6 +104,7 @@ fun MealsTab(
         onError: (String) -> Unit
     ) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val topNotification = LocalTopNotification.current
     val bn = isBengali()
     val langState = LocalLanguage.current
@@ -373,38 +376,6 @@ fun MealsTab(
                 modifier = Modifier.weight(1f)
             )
         } else {
-            if (!isAdmin && !allowMemberSelfMeal) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = AmberGlow.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("member_self_meal_locked_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = str("member_self_meal_locked_banner"),
-                            tint = AmberGlow,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = str("member_self_meal_locked_banner"),
-                            color = AmberGlow,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
             // 2. 7-Day Week Calendar Strip (automatically advances every morning at 5:00 AM)
             Row(
                 modifier = Modifier
@@ -422,338 +393,533 @@ fun MealsTab(
                 }
             }
 
-            // 2.2 1-Tap Turn All ON Bulk Control Strip
+            // 2.1 Scrollable Meal Cards & Members List
+            val slotTotals = remember(mealsForSelectedDate) {
+                mapOf(
+                    "BREAKFAST" to mealsForSelectedDate.sumOf { it.breakfast },
+                    "LUNCH" to mealsForSelectedDate.sumOf { it.lunch },
+                    "DINNER" to mealsForSelectedDate.sumOf { it.dinner },
+                    "CUSTOM" to mealsForSelectedDate.sumOf { it.snacks }
+                )
+            }
+            val copiedMsg = str("copied_to_clipboard")
+            val messNameForShare = mess?.name?.ifBlank { "SB-MessMate" } ?: "SB-MessMate"
             val allTurnedOnMsg = str("all_meals_turned_on")
             val alreadyOnMsg = str("all_meals_already_on")
             val activeEditableMembers = remember(activeMembers) {
                 activeMembers.filter { it.status == "ACTIVE" }
             }
-            if (isAdmin && activeEditableMembers.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("meals_bulk_actions_row"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = {
-                            if (onSetAllMembersMeals != null) {
-                                onSetAllMembersMeals(
-                                    selectedDate,
-                                    activeSlots,
-                                    true,
-                                    { changedCount ->
-                                        val msg = if (changedCount > 0) allTurnedOnMsg else alreadyOnMsg
-                                        topNotification.showSuccess(msg)
-                                    },
-                                    { err ->
-                                        topNotification.showError(err)
-                                    }
-                                )
-                            } else {
-                                activeEditableMembers.forEach { member ->
-                                    val entry = mealsForSelectedDate.firstOrNull { it.memberUid == member.uid }
-                                    fun targetSlot(slotKey: String, cur: Double): Double {
-                                        if (slotKey !in activeSlots) return cur
-                                        val off = MessDateHelper.isSlotApprovedOff(mealOffRequests, member.uid, selectedDate, slotKey)
-                                        return if (off) 0.0 else if (cur >= 1.0) cur else 1.0
-                                    }
-                                    onAddMeal(
-                                        member.uid,
-                                        member.name,
-                                        selectedDate,
-                                        targetSlot("BREAKFAST", entry?.breakfast ?: 0.0),
-                                        targetSlot("LUNCH", entry?.lunch ?: 0.0),
-                                        targetSlot("DINNER", entry?.dinner ?: 0.0),
-                                        targetSlot("CUSTOM", entry?.snacks ?: 0.0),
-                                        null,
-                                        {},
-                                        { err -> topNotification.showError(err) }
-                                    )
-                                }
-                                topNotification.showSuccess(allTurnedOnMsg)
-                            }
-                        },
-                        enabled = !isMealSyncing,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EmeraldGlow,
-                            contentColor = Color.Black
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("meals_turn_all_on_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DoneAll,
-                            contentDescription = str("turn_all_on"),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = str("turn_all_on"),
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
 
-                    OutlinedButton(
-                        onClick = { showConfirmAllOffDialog = true },
-                        enabled = !isMealSyncing && selectedDayTotal > 0.0,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (selectedDayTotal > 0.0) RoseGlow.copy(alpha = 0.65f) else Slate700
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = RoseGlow,
-                            disabledContentColor = TextMuted
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("meals_turn_all_off_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ClearAll,
-                            contentDescription = str("turn_all_off"),
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = str("turn_all_off"),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-            } else if (!isAdmin && allowMemberSelfMeal && currentUid.isNotBlank()) {
-                val eligibleSlots = activeSlots.filter { slot ->
-                    !MessDateHelper.isSlotApprovedOff(mealOffRequests, currentUid, selectedDate, slot)
-                }
-                val myEntry = mealsForSelectedDate.firstOrNull { it.memberUid == currentUid }
-                val allMyEligibleAlreadyOn = eligibleSlots.isNotEmpty() && eligibleSlots.all { slot ->
-                    when (slot) {
-                        "BREAKFAST" -> (myEntry?.breakfast ?: 0.0) > 0.0
-                        "LUNCH" -> (myEntry?.lunch ?: 0.0) > 0.0
-                        "DINNER" -> (myEntry?.dinner ?: 0.0) > 0.0
-                        else -> (myEntry?.snacks ?: 0.0) > 0.0
-                    }
-                }
-
-                FilledTonalButton(
-                    onClick = {
-                        if (onSetSelfAllMealsOn != null) {
-                            onSetSelfAllMealsOn(
-                                selectedDate,
-                                activeSlots,
-                                {
-                                    topNotification.showSuccess(allTurnedOnMsg)
-                                },
-                                { err ->
-                                    topNotification.showError(err)
-                                }
-                            )
-                        } else {
-                            eligibleSlots.forEach { slot ->
-                                val slotEnum = when (slot) {
-                                    "BREAKFAST" -> MealSlot.BREAKFAST
-                                    "LUNCH" -> MealSlot.LUNCH
-                                    "DINNER" -> MealSlot.DINNER
-                                    else -> MealSlot.CUSTOM
-                                }
-                                onToggleDailyMeal(slotEnum, true, selectedDate)
-                            }
-                            topNotification.showSuccess(allTurnedOnMsg)
-                        }
-                    },
-                    enabled = !isMealSyncing && eligibleSlots.isNotEmpty() && !allMyEligibleAlreadyOn,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = EmeraldGlow.copy(alpha = 0.2f),
-                        contentColor = EmeraldGlowLight,
-                        disabledContainerColor = Slate850,
-                        disabledContentColor = TextMuted
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (!allMyEligibleAlreadyOn && eligibleSlots.isNotEmpty()) EmeraldGlow.copy(alpha = 0.55f) else Slate700
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("member_self_all_on_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DoneAll,
-                        contentDescription = str("turn_all_on"),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (allMyEligibleAlreadyOn) alreadyOnMsg else str("turn_all_on"),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // 2.5 Pending Meal Off Requests Card (Admin Only)
-            if (isAdmin && pendingMealOff.isNotEmpty() && onReviewMealOffRequest != null) {
-                GlassCard(
-                    borderColor = AmberGlow.copy(alpha = 0.6f),
-                    backgroundColor = Slate850,
-                    contentPadding = PaddingValues(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_meal_off_requests_card")
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.EventBusy, contentDescription = null, tint = AmberGlow, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = "${str("meal_off_requests")} (${pendingMealOff.size})",
-                                    color = AmberGlow,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                        val breakfastLabel = str("breakfast")
-                        val lunchLabel = str("lunch")
-                        val dinnerLabel = str("dinner")
-                        pendingMealOff.take(4).forEach { req ->
-                            val dateRange = if (req.startDate == req.endDate) req.startDate else "${req.startDate} → ${req.endDate}"
-                            val slotsText = if (req.allSlots) str("all_meals") else req.slots.joinToString(", ") {
-                                when (it.uppercase()) {
-                                    "BREAKFAST" -> breakfastLabel
-                                    "LUNCH" -> lunchLabel
-                                    "DINNER" -> dinnerLabel
-                                    else -> customLabel
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Slate900,
-                                border = BorderStroke(1.dp, Slate700),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_meal_off_item_${req.id}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = req.memberName.ifBlank { "Member" },
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = dateRange,
-                                            color = CyanGlowLight,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    Text(
-                                        text = if (req.reason.isNullOrBlank()) slotsText else "$slotsText • ${req.reason}",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        val updatedNotice = str("member_updated")
-                                        Button(
-                                            onClick = {
-                                                onReviewMealOffRequest(
-                                                    req.id,
-                                                    true,
-                                                    null,
-                                                    { topNotification.showSuccess(updatedNotice) },
-                                                    { err -> topNotification.showError(err) }
-                                                )
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldGlow, contentColor = Color.Black),
-                                            shape = RoundedCornerShape(9.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("approve_meal_off_${req.id}")
-                                        ) {
-                                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(str("approve"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                rejectReasonInput = ""
-                                                rejectTargetRequestId = req.id
-                                            },
-                                            border = BorderStroke(1.dp, RoseGlow),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseGlow),
-                                            shape = RoundedCornerShape(9.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("reject_meal_off_${req.id}")
-                                        ) {
-                                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(str("reject"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Compact Mess Members List with Inline 2/3/4-Meal Controls Inside Every Row
-            if (activeMembers.isEmpty()) {
-                EmptyGlassState(
-                    message = str("no_active_members"),
-                    icon = Icons.Default.RestaurantMenu
-                )
-            } else {
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .testTag("meals_member_list"),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
                 contentPadding = PaddingValues(bottom = 12.dp)
             ) {
+                if (!isAdmin && !allowMemberSelfMeal) {
+                    item(key = "self_meal_locked_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = AmberGlow.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, AmberGlow.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("member_self_meal_locked_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = str("member_self_meal_locked_banner"),
+                                    tint = AmberGlow,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = str("member_self_meal_locked_banner"),
+                                    color = AmberGlow,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!isAdmin && mess?.mealCutoffEnabled == true) {
+                    item(key = "cutoff_schedule_banner") {
+                        val brkShort = str("breakfast_short")
+                        val lunShort = str("lunch_short")
+                        val dinShort = str("dinner_short")
+                        val cutoffSummary = activeSlots.joinToString(" • ") { s ->
+                            val lbl = when (s) {
+                                "BREAKFAST" -> brkShort
+                                "LUNCH" -> lunShort
+                                "DINNER" -> dinShort
+                                else -> customLabel.take(5)
+                            }
+                            "$lbl ${MessDateHelper.formatCutoffHourLabel(MessDateHelper.cutoffHourForSlot(mess, s), bn)}"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CyanGlow.copy(alpha = 0.1f),
+                            border = BorderStroke(0.8.dp, CyanGlow.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("member_cutoff_schedule_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = str("meal_cutoff_title"),
+                                    tint = CyanGlowLight,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "${str("meal_cutoff_title")}: $cutoffSummary",
+                                    color = CyanGlowLight,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "cook_headcount_card") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Slate850,
+                        border = BorderStroke(0.75.dp, CyanGlow.copy(alpha = 0.32f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cook_headcount_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                activeSlots.forEach { slotKey ->
+                                    val (sLbl, sTint) = when (slotKey) {
+                                        "BREAKFAST" -> str("breakfast_short") to EmeraldGlowLight
+                                        "LUNCH" -> str("lunch_short") to AmberGlow
+                                        "DINNER" -> str("dinner_short") to CyanGlowLight
+                                        else -> customLabel.take(4) to PurpleGlowLight
+                                    }
+                                    val qty = slotTotals[slotKey] ?: 0.0
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Slate900,
+                                        border = BorderStroke(0.7.dp, Slate700)
+                                    ) {
+                                        Text(
+                                            text = "$sLbl ${formatMealQty(qty)}",
+                                            color = sTint,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = EmeraldGlow.copy(alpha = 0.16f),
+                                    border = BorderStroke(0.7.dp, EmeraldGlow.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = "${str("total_label")} ${formatMealQty(selectedDayTotal)}",
+                                        color = EmeraldGlowLight,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val shareBody = MessDateHelper.formatCookHeadcountShareText(
+                                        messName = messNameForShare,
+                                        dateIso = selectedDate,
+                                        enabledSlots = activeSlots,
+                                        customMealName = customLabel,
+                                        slotCounts = slotTotals,
+                                        totalMeals = selectedDayTotal,
+                                        isBengali = bn
+                                    )
+                                    ShareTextHelper.shareText(context, messNameForShare, shareBody)
+                                    topNotification.showSuccess(copiedMsg)
+                                },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = CyanGlow.copy(alpha = 0.16f),
+                                    contentColor = CyanGlowLight
+                                ),
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("meals_share_text_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = str("share_text"),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isAdmin && activeEditableMembers.isNotEmpty()) {
+                    item(key = "meals_bulk_actions") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("meals_bulk_actions_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (onSetAllMembersMeals != null) {
+                                        onSetAllMembersMeals(
+                                            selectedDate,
+                                            activeSlots,
+                                            true,
+                                            { changedCount ->
+                                                val msg = if (changedCount > 0) allTurnedOnMsg else alreadyOnMsg
+                                                topNotification.showSuccess(msg)
+                                            },
+                                            { err ->
+                                                topNotification.showError(err)
+                                            }
+                                        )
+                                    } else {
+                                        activeEditableMembers.forEach { member ->
+                                            val entry = mealsForSelectedDate.firstOrNull { it.memberUid == member.uid }
+                                            fun targetSlot(slotKey: String, cur: Double): Double {
+                                                if (slotKey !in activeSlots) return cur
+                                                val off = MessDateHelper.isSlotApprovedOff(mealOffRequests, member.uid, selectedDate, slotKey)
+                                                return if (off) 0.0 else if (cur >= 1.0) cur else 1.0
+                                            }
+                                            onAddMeal(
+                                                member.uid,
+                                                member.name,
+                                                selectedDate,
+                                                targetSlot("BREAKFAST", entry?.breakfast ?: 0.0),
+                                                targetSlot("LUNCH", entry?.lunch ?: 0.0),
+                                                targetSlot("DINNER", entry?.dinner ?: 0.0),
+                                                targetSlot("CUSTOM", entry?.snacks ?: 0.0),
+                                                null,
+                                                {},
+                                                { err -> topNotification.showError(err) }
+                                            )
+                                        }
+                                        topNotification.showSuccess(allTurnedOnMsg)
+                                    }
+                                },
+                                enabled = !isMealSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldGlow,
+                                    contentColor = Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("meals_turn_all_on_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DoneAll,
+                                    contentDescription = str("turn_all_on"),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = str("turn_all_on"),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { showConfirmAllOffDialog = true },
+                                enabled = !isMealSyncing && selectedDayTotal > 0.0,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selectedDayTotal > 0.0) RoseGlow.copy(alpha = 0.65f) else Slate700
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = RoseGlow,
+                                    disabledContentColor = TextMuted
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("meals_turn_all_off_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ClearAll,
+                                    contentDescription = str("turn_all_off"),
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = str("turn_all_off"),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else if (!isAdmin && allowMemberSelfMeal && currentUid.isNotBlank()) {
+                    item(key = "member_self_all_on") {
+                        val eligibleSlots = activeSlots.filter { slot ->
+                            !MessDateHelper.isSlotApprovedOff(mealOffRequests, currentUid, selectedDate, slot) &&
+                                !MessDateHelper.isSlotPastCutoff(mess, slot, selectedDate)
+                        }
+                        val myEntry = mealsForSelectedDate.firstOrNull { it.memberUid == currentUid }
+                        val allMyEligibleAlreadyOn = eligibleSlots.isNotEmpty() && eligibleSlots.all { slot ->
+                            when (slot) {
+                                "BREAKFAST" -> (myEntry?.breakfast ?: 0.0) > 0.0
+                                "LUNCH" -> (myEntry?.lunch ?: 0.0) > 0.0
+                                "DINNER" -> (myEntry?.dinner ?: 0.0) > 0.0
+                                else -> (myEntry?.snacks ?: 0.0) > 0.0
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                if (onSetSelfAllMealsOn != null) {
+                                    onSetSelfAllMealsOn(
+                                        selectedDate,
+                                        activeSlots,
+                                        {
+                                            topNotification.showSuccess(allTurnedOnMsg)
+                                        },
+                                        { err ->
+                                            topNotification.showError(err)
+                                        }
+                                    )
+                                } else {
+                                    eligibleSlots.forEach { slot ->
+                                        val slotEnum = when (slot) {
+                                            "BREAKFAST" -> MealSlot.BREAKFAST
+                                            "LUNCH" -> MealSlot.LUNCH
+                                            "DINNER" -> MealSlot.DINNER
+                                            else -> MealSlot.CUSTOM
+                                        }
+                                        onToggleDailyMeal(slotEnum, true, selectedDate)
+                                    }
+                                    topNotification.showSuccess(allTurnedOnMsg)
+                                }
+                            },
+                            enabled = !isMealSyncing && eligibleSlots.isNotEmpty() && !allMyEligibleAlreadyOn,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = EmeraldGlow.copy(alpha = 0.2f),
+                                contentColor = EmeraldGlowLight,
+                                disabledContainerColor = Slate850,
+                                disabledContentColor = TextMuted
+                            ),
+                            border = BorderStroke(
+                                1.dp,
+                                if (!allMyEligibleAlreadyOn && eligibleSlots.isNotEmpty()) EmeraldGlow.copy(alpha = 0.55f) else Slate700
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("member_self_all_on_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DoneAll,
+                                contentDescription = str("turn_all_on"),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (allMyEligibleAlreadyOn) alreadyOnMsg else str("turn_all_on"),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (isAdmin && pendingMealOff.isNotEmpty() && onReviewMealOffRequest != null) {
+                    item(key = "pending_meal_off_card") {
+                        GlassCard(
+                            borderColor = AmberGlow.copy(alpha = 0.6f),
+                            backgroundColor = Slate850,
+                            contentPadding = PaddingValues(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_meal_off_requests_card")
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Icons.Default.EventBusy, contentDescription = null, tint = AmberGlow, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = "${str("meal_off_requests")} (${pendingMealOff.size})",
+                                            color = AmberGlow,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                                val breakfastLabel = str("breakfast")
+                                val lunchLabel = str("lunch")
+                                val dinnerLabel = str("dinner")
+                                pendingMealOff.take(4).forEach { req ->
+                                    val dateRange = if (req.startDate == req.endDate) req.startDate else "${req.startDate} → ${req.endDate}"
+                                    val slotsText = if (req.allSlots) str("all_meals") else req.slots.joinToString(", ") {
+                                        when (it.uppercase()) {
+                                            "BREAKFAST" -> breakfastLabel
+                                            "LUNCH" -> lunchLabel
+                                            "DINNER" -> dinnerLabel
+                                            else -> customLabel
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Slate900,
+                                        border = BorderStroke(1.dp, Slate700),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_meal_off_item_${req.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = req.memberName.ifBlank { "Member" },
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = dateRange,
+                                                    color = CyanGlowLight,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Text(
+                                                text = if (req.reason.isNullOrBlank()) slotsText else "$slotsText • ${req.reason}",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                val updatedNotice = str("member_updated")
+                                                Button(
+                                                    onClick = {
+                                                        onReviewMealOffRequest(
+                                                            req.id,
+                                                            true,
+                                                            null,
+                                                            { topNotification.showSuccess(updatedNotice) },
+                                                            { err -> topNotification.showError(err) }
+                                                        )
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldGlow, contentColor = Color.Black),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("approve_meal_off_${req.id}")
+                                                ) {
+                                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(str("approve"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        rejectReasonInput = ""
+                                                        rejectTargetRequestId = req.id
+                                                    },
+                                                    border = BorderStroke(1.dp, RoseGlow),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RoseGlow),
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("reject_meal_off_${req.id}")
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(str("reject"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (activeMembers.isEmpty()) {
+                    item(key = "empty_active_members") {
+                        EmptyGlassState(
+                            message = str("no_active_members"),
+                            icon = Icons.Default.RestaurantMenu
+                        )
+                    }
+                } else {
                 items(activeMembers, key = { it.uid }) { member ->
                     val entry = mealsForSelectedDate.firstOrNull { it.memberUid == member.uid }
                     val memberDayTotal = entry?.sumForActiveSlots(activeSlots) ?: 0.0
@@ -919,7 +1085,11 @@ fun MealsTab(
                                         selectedDate,
                                         slotKey
                                     )
-                                    val pillEnabled = canEditRow && !isMealSyncing && (isAdmin || !isSlotApprovedOff)
+                                    val isSlotCutoffLocked = !isAdmin &&
+                                        MessDateHelper.isSlotPastCutoff(mess, slotKey, selectedDate)
+                                    val pillEnabled = canEditRow &&
+                                        !isMealSyncing &&
+                                        (isAdmin || (!isSlotApprovedOff && !isSlotCutoffLocked))
 
                                     InlineMealSlotPill(
                                         label = shortLabel,
@@ -928,6 +1098,7 @@ fun MealsTab(
                                         accentColor = accent,
                                         enabled = pillEnabled,
                                         isApprovedOff = isSlotApprovedOff,
+                                        isCutoffLocked = isSlotCutoffLocked,
                                         testTag = "meal_pill_${slotKey}_${member.uid}",
                                         modifier = Modifier.weight(1f),
                                         onClick = {
@@ -1013,9 +1184,9 @@ fun MealsTab(
                         }
                     }
                 }
+                }
             }
         }
-    }
     }
 
     if (showMonthlySheet) {
@@ -1559,6 +1730,7 @@ private fun InlineMealSlotPill(
     accentColor: Color,
     enabled: Boolean,
     isApprovedOff: Boolean = false,
+    isCutoffLocked: Boolean = false,
     testTag: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -1567,6 +1739,7 @@ private fun InlineMealSlotPill(
     val bg by animateColorAsState(
         targetValue = when {
             isApprovedOff && !active -> RoseGlow.copy(alpha = 0.14f)
+            isCutoffLocked -> Slate900.copy(alpha = 0.85f)
             active -> accentColor.copy(alpha = 0.18f)
             else -> Slate900
         },
@@ -1575,6 +1748,7 @@ private fun InlineMealSlotPill(
     val border by animateColorAsState(
         targetValue = when {
             isApprovedOff && !active -> RoseGlow.copy(alpha = 0.65f)
+            isCutoffLocked -> AmberGlow.copy(alpha = 0.45f)
             active -> accentColor
             else -> Slate700
         },
@@ -1596,10 +1770,20 @@ private fun InlineMealSlotPill(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (isCutoffLocked) {
+                Icon(
+                    imageVector = Icons.Default.Schedule,
+                    contentDescription = str("cutoff_locked_badge"),
+                    tint = AmberGlow,
+                    modifier = Modifier.size(11.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+            }
             Text(
                 text = if (isApprovedOff && !active) "$label:OFF" else "$label:${formatMealQty(count)}",
                 color = when {
                     isApprovedOff && !active -> RoseGlow
+                    isCutoffLocked -> TextSecondary
                     active -> accentColor
                     else -> TextSecondary
                 },

@@ -1220,6 +1220,189 @@ class MessRepositoryRuleTest : FirestoreEmulatorTestBase() {
         }
     }
 
+    @Test
+    fun offlineMember_bazarRoster_cutoffLock_andCloseCycleCarryForward_workEndToEnd() = runBlocking {
+        val uniqueSuffix = UUID.randomUUID().toString().take(8)
+        val ownerEmail = "f245-owner-$uniqueSuffix@test.com"
+        val memberEmail = "f245-member-$uniqueSuffix@test.com"
+
+        val ownerUid = signInTestUser(ownerEmail)
+        val ownerRepo = MessRepository(firestore, auth)
+        val mess = try {
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                ownerRepo.createMess(
+                    messName = "Feature Mess $uniqueSuffix",
+                    messAddress = "Banani",
+                    adminName = "Owner",
+                    adminPhone = "01711000040",
+                    adminEmail = ownerEmail,
+                    openingFund = 200.0
+                ).getOrThrow()
+            }
+        } finally {
+            ownerRepo.stopMessListeners()
+        }
+
+        // Join active member
+        val memberUid = signInTestUser(memberEmail)
+        val joinRepo = MessRepository(firestore, auth)
+        try {
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                joinRepo.submitJoinRequest(
+                    identifier = mess.name,
+                    secretKey = mess.secretKey,
+                    name = "Tariq",
+                    email = memberEmail,
+                    phone = "01811000041",
+                    address = "Room 9",
+                    idType = "NID",
+                    idNumber = "887766"
+                ).getOrThrow()
+            }
+        } finally {
+            joinRepo.stopMessListeners()
+        }
+
+        signInTestUser(ownerEmail)
+        val adminRepo = MessRepository(firestore, auth)
+        val offlineUid: String
+        val savedDutyId: String
+        try {
+            withTimeout(DEFAULT_TIMEOUT_MS) { adminRepo.syncAuthenticatedUser(ownerUid) }
+            withTimeout(FLOW_TIMEOUT_MS) {
+                adminRepo.members.first { list -> list.any { it.uid == memberUid && it.status == "PENDING" } }
+            }
+            withTimeout(DEFAULT_TIMEOUT_MS) { adminRepo.updateMemberStatus(memberUid, "ACTIVE") }
+
+            // Admin creates offline member without Gmail/code + opening deposit
+            val offlineRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.addManualMember(
+                    name = "Offline Monir",
+                    phone = "01799887766",
+                    address = "Room 12",
+                    openingDeposit = 1000.0
+                )
+            }
+            assertTrue("Expected addManualMember to succeed, got ${offlineRes.exceptionOrNull()}", offlineRes.isSuccess)
+            val createdOffline = offlineRes.getOrThrow()
+            assertTrue(createdOffline.isOffline)
+            assertEquals("", createdOffline.email)
+            offlineUid = createdOffline.uid
+
+            // Update manual member info
+            val editRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.updateManualMember(
+                    memberUid = offlineUid,
+                    name = "Monir Bhai",
+                    phone = "01799887767",
+                    address = "Room 12B"
+                )
+            }
+            assertTrue("Expected updateManualMember to succeed, got ${editRes.exceptionOrNull()}", editRes.isSuccess)
+
+            // Run 3-day auto-rotation, then assign today specifically to memberUid
+            val today = com.example.util.MessDateHelper.currentMessDateIso()
+            val autoRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.autoAssignBazarRoster(today, 3)
+            }
+            assertTrue("Expected autoAssignBazarRoster to succeed", autoRes.isSuccess)
+            assertEquals(3, autoRes.getOrThrow())
+
+            val saveDutyRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.saveBazarDuty(today, memberUid, "Buy fish")
+            }
+            assertTrue("Expected saveBazarDuty to succeed, got ${saveDutyRes.exceptionOrNull()}", saveDutyRes.isSuccess)
+            savedDutyId = saveDutyRes.getOrThrow().id
+
+            // Enable cutoff & configure low fund alert -> verify member blocked on yesterday
+            val settingsRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.updateMealSystem(
+                    mealCountPerDay = 3,
+                    enabledMealSlots = listOf("BREAKFAST", "LUNCH", "DINNER"),
+                    customMealName = "",
+                    cycleStartDate = "2026-11-01",
+                    cycleEndDate = "2026-11-30",
+                    allowMemberSelfMeal = true,
+                    lowFundAlertEnabled = true,
+                    lowFundThreshold = 500.0,
+                    mealCutoffEnabled = true,
+                    breakfastCutoffHour = 7,
+                    lunchCutoffHour = 11,
+                    dinnerCutoffHour = 17
+                )
+            }
+            assertTrue("Expected extended updateMealSystem to succeed", settingsRes.isSuccess)
+
+            // Record expense & meal for Monir in Nov cycle, then close month into Dec
+            withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.addMealEntry(
+                    MealEntry(
+                        messId = mess.id,
+                        date = "2026-11-15",
+                        memberUid = offlineUid,
+                        memberName = "Monir Bhai",
+                        lunch = 2.0,
+                        totalMeals = 2.0,
+                        updatedBy = "Owner"
+                    )
+                )
+                adminRepo.addExpense(
+                    MarketExpense(
+                        messId = mess.id,
+                        amount = 300.0,
+                        description = "Rice",
+                        date = "2026-11-15",
+                        category = "GENERAL",
+                        recordedBy = "Owner"
+                    )
+                )
+            }
+
+            // Wait for opening deposit & meal/expense listeners to sync before close
+            withTimeout(FLOW_TIMEOUT_MS) {
+                adminRepo.deposits.first { list -> list.any { it.memberUid == offlineUid } }
+                adminRepo.meals.first { list -> list.any { it.memberUid == offlineUid } }
+                adminRepo.expenses.first { list -> list.any { it.description == "Rice" } }
+            }
+
+            val closeRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                adminRepo.closeCycleAndCarryForward("2026-12-01", "2026-12-31")
+            }
+            assertTrue("Expected closeCycleAndCarryForward to succeed, got ${closeRes.exceptionOrNull()}", closeRes.isSuccess)
+            assertTrue(closeRes.getOrThrow() >= 1)
+
+            val updatedMess = withTimeout(DEFAULT_TIMEOUT_MS) {
+                firestore.collection("messes").document(mess.id).get().await()
+            }
+            assertEquals("2026-12-01", updatedMess.getString("cycleStartDate"))
+            assertEquals("2026-12-31", updatedMess.getString("cycleEndDate"))
+        } finally {
+            adminRepo.stopMessListeners()
+        }
+
+        // Assigned member can toggle own Bazar Duty completed, while past-cutoff meal toggle is denied
+        signInTestUser(memberEmail)
+        val memberRepo = MessRepository(firestore, auth)
+        try {
+            withTimeout(DEFAULT_TIMEOUT_MS) { memberRepo.syncAuthenticatedUser(memberUid) }
+            val today = com.example.util.MessDateHelper.currentMessDateIso()
+            withTimeout(FLOW_TIMEOUT_MS) {
+                memberRepo.bazarRoster.first { list -> list.any { it.date == today && it.memberUid == memberUid } }
+            }
+            val toggleDoneRes = withTimeout(DEFAULT_TIMEOUT_MS) {
+                memberRepo.toggleBazarCompleted(savedDutyId, true)
+            }
+            assertTrue("Expected assigned member toggleBazarCompleted to succeed, got ${toggleDoneRes.exceptionOrNull()}", toggleDoneRes.isSuccess)
+
+            val pastLocked = withTimeout(DEFAULT_TIMEOUT_MS) {
+                memberRepo.toggleDailyMeal(MealSlot.LUNCH, true, "2026-11-01")
+            }
+            assertTrue("Expected past date toggle when mealCutoffEnabled=true to fail", pastLocked.isFailure)
+        } finally {
+            memberRepo.stopMessListeners()
+        }
+    }
+
     private companion object {
         const val DEFAULT_TIMEOUT_MS = 6000L
         const val FLOW_TIMEOUT_MS = 4000L

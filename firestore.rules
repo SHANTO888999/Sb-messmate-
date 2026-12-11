@@ -103,6 +103,9 @@ service cloud.firestore {
                'openingFundBalance', 'monthStartDay', 'memberUids', 'adminUids',
                'mealCountPerDay', 'enabledMealSlots', 'customMealName',
                'cycleStartDate', 'cycleEndDate', 'allowMemberSelfMeal',
+               'lowFundAlertEnabled', 'lowFundThreshold',
+               'mealCutoffEnabled', 'breakfastCutoffHour', 'lunchCutoffHour',
+               'dinnerCutoffHour', 'customCutoffHour',
                'createdAt', 'serverCreatedAt', 'serverUpdatedAt'
              ]) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -125,26 +128,34 @@ service cloud.firestore {
              isOptionalString(data, 'cycleStartDate', 16) &&
              isOptionalString(data, 'cycleEndDate', 16) &&
              (!('allowMemberSelfMeal' in data) || data.allowMemberSelfMeal is bool) &&
+             (!('lowFundAlertEnabled' in data) || data.lowFundAlertEnabled is bool) &&
+             (!('lowFundThreshold' in data) || (data.lowFundThreshold is number && data.lowFundThreshold >= 0 && data.lowFundThreshold <= 10000000)) &&
+             (!('mealCutoffEnabled' in data) || data.mealCutoffEnabled is bool) &&
+             (!('breakfastCutoffHour' in data) || (data.breakfastCutoffHour is int && data.breakfastCutoffHour >= 0 && data.breakfastCutoffHour <= 23)) &&
+             (!('lunchCutoffHour' in data) || (data.lunchCutoffHour is int && data.lunchCutoffHour >= 0 && data.lunchCutoffHour <= 23)) &&
+             (!('dinnerCutoffHour' in data) || (data.dinnerCutoffHour is int && data.dinnerCutoffHour >= 0 && data.dinnerCutoffHour <= 23)) &&
+             (!('customCutoffHour' in data) || (data.customCutoffHour is int && data.customCutoffHour >= 0 && data.customCutoffHour <= 23)) &&
              isValidMemberUids(data.memberUids, data.ownerUid) &&
              isValidTimestamp(data.serverCreatedAt) &&
              isValidTimestamp(data.serverUpdatedAt);
     }
 
     function isValidMessMember(data, messId, memberId) {
-      return data.keys().hasAll(['uid', 'messId', 'ownerUid', 'memberUids', 'name', 'email', 'role', 'status', 'serverCreatedAt', 'serverUpdatedAt']) &&
+      return data.keys().hasAll(['uid', 'messId', 'ownerUid', 'memberUids', 'name', 'role', 'status', 'serverCreatedAt', 'serverUpdatedAt']) &&
              data.keys().hasOnly([
                'uid', 'messId', 'ownerUid', 'memberUids', 'name', 'email', 'phone',
                'address', 'idDocType', 'idDocNumber', 'photoUrl', 'role', 'status',
-               'joiningDate', 'leftAt', 'rejectionReason', 'serverCreatedAt', 'serverUpdatedAt'
+               'isOffline', 'joiningDate', 'leftAt', 'rejectionReason', 'serverCreatedAt', 'serverUpdatedAt'
              ]) &&
              data.uid is string && data.uid == memberId &&
              data.messId is string && data.messId == messId &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidMemberUids(data.memberUids, data.ownerUid) &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             isOptionalString(data, 'email', 160) &&
              data.role in ['ADMIN', 'CASHIER', 'MEMBER', 'MEAL_MANAGER', 'MARKET_MANAGER', 'ACCOUNTANT'] &&
              data.status in ['ACTIVE', 'PENDING', 'REJECTED', 'SUSPENDED', 'LEFT'] &&
+             (!('isOffline' in data) || data.isOffline is bool) &&
              isOptionalString(data, 'phone', 32) &&
              isOptionalString(data, 'address', 300) &&
              isOptionalString(data, 'idDocType', 80) &&
@@ -347,6 +358,49 @@ service cloud.firestore {
              isValidTimestamp(data.serverUpdatedAt);
     }
 
+    function isValidBazarDuty(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerUid', 'memberUids', 'date', 'memberUid', 'memberName', 'completed', 'serverCreatedAt', 'serverUpdatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'messId', 'ownerUid', 'memberUids', 'date', 'memberUid', 'memberName',
+               'completed', 'note', 'updatedBy', 'timestamp', 'serverCreatedAt', 'serverUpdatedAt'
+             ]) &&
+             isOptionalString(data, 'id', 128) &&
+             data.messId is string && data.messId == messId &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids, data.ownerUid) &&
+             data.date is string && data.date.size() >= 8 && data.date.size() <= 16 &&
+             isValidId(data.memberUid) &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+             data.completed is bool &&
+             isOptionalString(data, 'note', 300) &&
+             isOptionalString(data, 'updatedBy', 120) &&
+             (!('timestamp' in data) || data.timestamp is int) &&
+             isValidTimestamp(data.serverCreatedAt) &&
+             isValidTimestamp(data.serverUpdatedAt);
+    }
+
+    function isValidCycleAdjustment(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerUid', 'memberUids', 'cycleStartDate', 'memberUid', 'memberName', 'amount', 'serverCreatedAt', 'serverUpdatedAt']) &&
+             data.keys().hasOnly([
+               'id', 'messId', 'ownerUid', 'memberUids', 'cycleStartDate', 'memberUid', 'memberName',
+               'amount', 'fromCycleLabel', 'note', 'createdBy', 'timestamp', 'serverCreatedAt', 'serverUpdatedAt'
+             ]) &&
+             isOptionalString(data, 'id', 128) &&
+             data.messId is string && data.messId == messId &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberUids(data.memberUids, data.ownerUid) &&
+             data.cycleStartDate is string && data.cycleStartDate.size() >= 8 && data.cycleStartDate.size() <= 16 &&
+             isValidId(data.memberUid) &&
+             data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 120 &&
+             data.amount is number && data.amount >= -10000000 && data.amount <= 10000000 &&
+             isOptionalString(data, 'fromCycleLabel', 120) &&
+             isOptionalString(data, 'note', 300) &&
+             isOptionalString(data, 'createdBy', 120) &&
+             (!('timestamp' in data) || data.timestamp is int) &&
+             isValidTimestamp(data.serverCreatedAt) &&
+             isValidTimestamp(data.serverUpdatedAt);
+    }
+
     // --- Collection Rules ---
 
     // 1. Users Collection (Strict PII isolation: only owner of uid reads/writes)
@@ -426,7 +480,10 @@ service cloud.firestore {
                              'name', 'address', 'ownerName', 'secretKey', 'secretKeyExpiry', 'secretKeyEnabled',
                              'memberLimit', 'status', 'openingFundBalance', 'monthStartDay',
                              'memberUids', 'adminUids', 'mealCountPerDay', 'enabledMealSlots', 'customMealName',
-                             'cycleStartDate', 'cycleEndDate', 'allowMemberSelfMeal', 'serverUpdatedAt'
+                             'cycleStartDate', 'cycleEndDate', 'allowMemberSelfMeal',
+                             'lowFundAlertEnabled', 'lowFundThreshold',
+                             'mealCutoffEnabled', 'breakfastCutoffHour', 'lunchCutoffHour',
+                             'dinnerCutoffHour', 'customCutoffHour', 'serverUpdatedAt'
                            ])
                          ) ||
                          (
@@ -481,7 +538,8 @@ service cloud.firestore {
                              incoming().ownerUid == existing().ownerUid &&
                              (memberId != existing().ownerUid || request.auth.uid == existing().ownerUid) &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'role', 'rejectionReason', 'leftAt', 'memberUids', 'photoUrl', 'serverUpdatedAt'
+                               'status', 'role', 'rejectionReason', 'leftAt', 'memberUids', 'photoUrl',
+                               'name', 'phone', 'address', 'idDocType', 'idDocNumber', 'isOffline', 'serverUpdatedAt'
                              ])
                            ) ||
                            (
@@ -751,6 +809,88 @@ service cloud.firestore {
                            )
                          );
         allow delete: if isSignedIn() && isValidId(requestId) && (existing().ownerUid == request.auth.uid || isMessAdmin(messId));
+      }
+
+      // 3j. Bazar Duty Roster Subcollection
+      match /bazarRoster/{dutyId} {
+        allow get: if isSignedIn() && isValidId(dutyId) && (
+          request.auth.uid in existing().memberUids ||
+          existing().ownerUid == request.auth.uid ||
+          isMessAdmin(messId)
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in existing().memberUids ||
+          existing().ownerUid == request.auth.uid ||
+          isMessAdmin(messId)
+        );
+        allow create: if isSignedIn() &&
+                         isValidId(dutyId) &&
+                         isValidBazarDuty(incoming(), messId) &&
+                         isMessAdmin(messId) &&
+                         exists(/databases/$(database)/documents/messes/$(messId)) &&
+                         incoming().ownerUid == get(/databases/$(database)/documents/messes/$(messId)).data.ownerUid;
+        allow update: if isSignedIn() &&
+                         isValidId(dutyId) &&
+                         isValidBazarDuty(incoming(), messId) &&
+                         incoming().messId == existing().messId &&
+                         incoming().serverCreatedAt == existing().serverCreatedAt &&
+                         (
+                           (
+                             (existing().ownerUid == request.auth.uid || isMessAdmin(messId)) &&
+                             incoming().ownerUid == existing().ownerUid
+                           ) ||
+                           (
+                             existing().ownerUid == request.auth.uid &&
+                             incoming().ownerUid in get(/databases/$(database)/documents/messes/$(messId)).data.memberUids &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'memberUids', 'serverUpdatedAt'])
+                           ) ||
+                           (
+                             existing().memberUid == request.auth.uid &&
+                             incoming().ownerUid == existing().ownerUid &&
+                             incoming().memberUid == existing().memberUid &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'completed', 'updatedBy', 'timestamp', 'serverUpdatedAt'
+                             ])
+                           )
+                         );
+        allow delete: if isSignedIn() && isValidId(dutyId) && (existing().ownerUid == request.auth.uid || isMessAdmin(messId));
+      }
+
+      // 3k. Cycle Carry-Forward Adjustments Subcollection
+      match /cycleAdjustments/{adjId} {
+        allow get: if isSignedIn() && isValidId(adjId) && (
+          request.auth.uid in existing().memberUids ||
+          existing().ownerUid == request.auth.uid ||
+          isMessAdmin(messId)
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in existing().memberUids ||
+          existing().ownerUid == request.auth.uid ||
+          isMessAdmin(messId)
+        );
+        allow create: if isSignedIn() &&
+                         isValidId(adjId) &&
+                         isValidCycleAdjustment(incoming(), messId) &&
+                         isMessAdmin(messId) &&
+                         exists(/databases/$(database)/documents/messes/$(messId)) &&
+                         incoming().ownerUid == get(/databases/$(database)/documents/messes/$(messId)).data.ownerUid;
+        allow update: if isSignedIn() &&
+                         isValidId(adjId) &&
+                         isValidCycleAdjustment(incoming(), messId) &&
+                         incoming().messId == existing().messId &&
+                         incoming().serverCreatedAt == existing().serverCreatedAt &&
+                         (
+                           (
+                             (existing().ownerUid == request.auth.uid || isMessAdmin(messId)) &&
+                             incoming().ownerUid == existing().ownerUid
+                           ) ||
+                           (
+                             existing().ownerUid == request.auth.uid &&
+                             incoming().ownerUid in get(/databases/$(database)/documents/messes/$(messId)).data.memberUids &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'memberUids', 'serverUpdatedAt'])
+                           )
+                         );
+        allow delete: if isSignedIn() && isValidId(adjId) && (existing().ownerUid == request.auth.uid || isMessAdmin(messId));
       }
     }
   }

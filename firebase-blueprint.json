@@ -65,6 +65,13 @@
         "cycleStartDate": { "type": "string" },
         "cycleEndDate": { "type": "string" },
         "allowMemberSelfMeal": { "type": "boolean" },
+        "lowFundAlertEnabled": { "type": "boolean" },
+        "lowFundThreshold": { "type": "number" },
+        "mealCutoffEnabled": { "type": "boolean" },
+        "breakfastCutoffHour": { "type": "integer" },
+        "lunchCutoffHour": { "type": "integer" },
+        "dinnerCutoffHour": { "type": "integer" },
+        "customCutoffHour": { "type": "integer" },
         "createdAt": { "type": "number" },
         "serverCreatedAt": { "type": "string", "format": "date-time" },
         "serverUpdatedAt": { "type": "string", "format": "date-time" }
@@ -89,13 +96,14 @@
         "photoUrl": { "type": "string" },
         "role": { "type": "string" },
         "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"] },
+        "isOffline": { "type": "boolean" },
         "joiningDate": { "type": "number" },
         "leftAt": { "type": "number" },
         "rejectionReason": { "type": "string" },
         "serverCreatedAt": { "type": "string", "format": "date-time" },
         "serverUpdatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "messId", "ownerUid", "memberUids", "name", "email", "role", "status", "serverCreatedAt", "serverUpdatedAt"]
+      "required": ["uid", "messId", "ownerUid", "memberUids", "name", "role", "status", "serverCreatedAt", "serverUpdatedAt"]
     },
     "MealEntry": {
       "title": "MealEntry",
@@ -272,6 +280,47 @@
         "serverUpdatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["messId", "ownerUid", "memberUids", "memberUid", "memberName", "status", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "BazarDuty": {
+      "title": "BazarDuty",
+      "description": "Daily market shopping duty assignment for a mess resident.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "date": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "note": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "date", "memberUid", "memberName", "completed", "updatedBy", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "CycleAdjustment": {
+      "title": "CycleAdjustment",
+      "description": "Carried-forward member advance or due balance from a closed billing cycle.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "cycleStartDate": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "amount": { "type": "number" },
+        "fromCycleLabel": { "type": "string" },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "cycleStartDate", "memberUid", "memberName", "amount", "createdBy", "serverCreatedAt", "serverUpdatedAt"]
     }
   },
   "firestore": {
@@ -322,6 +371,14 @@
     "/messes/{messId}/leaveRequests/{requestId}": {
       "schema": { "$ref": "#/entities/LeaveRequest" },
       "description": "Member leave requests reviewed by mess Admin."
+    },
+    "/messes/{messId}/bazarRoster/{dutyId}": {
+      "schema": { "$ref": "#/entities/BazarDuty" },
+      "description": "Daily bazar shopping duty assignments and completion tracking."
+    },
+    "/messes/{messId}/cycleAdjustments/{adjId}": {
+      "schema": { "$ref": "#/entities/CycleAdjustment" },
+      "description": "Carried-forward member balances from closed billing cycles."
     }
   }
 }

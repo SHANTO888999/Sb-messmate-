@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -23,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +42,7 @@ import com.example.ui.components.ModalTopNotificationBanner
 import com.example.ui.components.TopNotificationType
 import com.example.ui.theme.*
 import com.example.util.LocalLanguage
+import com.example.util.MessDateHelper
 import com.example.util.PhotoStorageHelper
 import com.example.util.str
 import kotlinx.coroutines.delay
@@ -50,6 +57,7 @@ enum class MembersSection {
     SUSPENDED
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MembersTab(
     members: List<MessMember>,
@@ -60,7 +68,29 @@ fun MembersTab(
     onReactivate: (memberUid: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onRemove: (memberUid: String, reason: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     isAdmin: Boolean = true,
-    initialSection: MembersSection = MembersSection.ACTIVE
+    initialSection: MembersSection = MembersSection.ACTIVE,
+    onAddManualMember: ((
+        name: String,
+        phone: String,
+        address: String,
+        idDocType: String,
+        idDocNumber: String,
+        photoUrl: String?,
+        openingDeposit: Double,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onUpdateManualMember: ((
+        memberUid: String,
+        name: String,
+        phone: String,
+        address: String,
+        idDocType: String,
+        idDocNumber: String,
+        photoUrl: String?,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null
 ) {
     val langState = LocalLanguage.current
     val topNotification = LocalTopNotification.current
@@ -69,6 +99,8 @@ fun MembersTab(
     var rejectTarget by remember { mutableStateOf<MessMember?>(null) }
     var suspendTarget by remember { mutableStateOf<MessMember?>(null) }
     var detailTarget by remember { mutableStateOf<MessMember?>(null) }
+    var showAddManualSheet by remember { mutableStateOf(false) }
+    var editManualTarget by remember { mutableStateOf<MessMember?>(null) }
     var actionReason by remember { mutableStateOf("") }
 
     val activeMembers = members.filter { it.status == "ACTIVE" }
@@ -81,38 +113,70 @@ fun MembersTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Slim, compact Capacity Bar
+        // Slim, compact Capacity Bar + Admin Add Member button
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             color = Slate850,
-            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.35f)),
+            border = BorderStroke(0.8.dp, CyanGlow.copy(alpha = 0.38f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("mess_capacity_card")
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = str("mess_capacity"),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = "${activeMembers.size} / $memberLimit ${str("slots")}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = CyanGlowLight,
-                        fontSize = 12.sp
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = str("mess_capacity"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = "${activeMembers.size} / $memberLimit ${str("slots")}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = CyanGlowLight,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (isAdmin && onAddManualMember != null) {
+                        Button(
+                            onClick = { showAddManualSheet = true },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EmeraldGlow,
+                                contentColor = Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("add_manual_member_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PersonAdd,
+                                contentDescription = str("add_member_btn"),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = str("add_member_btn"),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
 
                 val progress = if (memberLimit > 0) (activeMembers.size.toFloat() / memberLimit.toFloat()).coerceIn(0f, 1f) else 0f
@@ -374,7 +438,7 @@ fun MembersTab(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
                                                 text = member.name,
@@ -405,22 +469,44 @@ fun MembersTab(
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
+                                            if (member.isOffline || member.uid.startsWith("MEM_")) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = PurpleGlow.copy(alpha = 0.2f),
+                                                    modifier = Modifier.testTag("offline_member_badge_${member.uid}")
+                                                ) {
+                                                    Text(
+                                                        text = str("offline_member_badge"),
+                                                        color = PurpleGlowLight,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
 
                                         Spacer(modifier = Modifier.height(3.dp))
+                                        val contactLine = listOfNotNull(
+                                            member.phone.takeIf { it.isNotBlank() },
+                                            member.email.takeIf { it.isNotBlank() },
+                                            member.address.takeIf { member.email.isBlank() && it.isNotBlank() }
+                                        ).joinToString(" • ").ifBlank { str("no_email_label") }
                                         Text(
-                                            text = "${member.phone} • ${member.email}",
+                                            text = contactLine,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = "${member.idDocType}: ${member.idDocNumber}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Slate400,
-                                            fontSize = 11.sp
-                                        )
+                                        if (member.idDocNumber.isNotBlank()) {
+                                            Text(
+                                                text = "${member.idDocType}: ${member.idDocNumber}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Slate400,
+                                                fontSize = 11.sp
+                                            )
+                                        }
                                     }
 
                                     if (isAdmin && member.role != "ADMIN") {
@@ -511,10 +597,72 @@ fun MembersTab(
 
     // Member Full Profile Details & Photo Download Dialog
     detailTarget?.let { target ->
+        val canEditOffline = isAdmin &&
+            onUpdateManualMember != null &&
+            (target.isOffline || target.uid.startsWith("MEM_"))
         MemberDetailDialog(
             member = target,
+            canEdit = canEditOffline,
+            onEditClick = if (canEditOffline) {
+                {
+                    detailTarget = null
+                    editManualTarget = target
+                }
+            } else null,
             onDismiss = { detailTarget = null }
         )
+    }
+
+    if (showAddManualSheet && onAddManualMember != null) {
+        val addedMsg = str("member_added_msg")
+        ManualMemberFormSheet(
+            existingMember = null,
+            onDismiss = { showAddManualSheet = false },
+            onSave = { name, phone, address, idType, idNum, photoUrl, openingDeposit, onDone, onErr ->
+                onAddManualMember(
+                    name,
+                    phone,
+                    address,
+                    idType,
+                    idNum,
+                    photoUrl,
+                    openingDeposit,
+                    {
+                        onDone()
+                        showAddManualSheet = false
+                        topNotification.showSuccess(addedMsg)
+                    },
+                    onErr
+                )
+            }
+        )
+    }
+
+    editManualTarget?.let { target ->
+        val savedMsg = str("member_updated_msg")
+        onUpdateManualMember?.let { updateFn ->
+            ManualMemberFormSheet(
+                existingMember = target,
+                onDismiss = { editManualTarget = null },
+                onSave = { name, phone, address, idType, idNum, photoUrl, _, onDone, onErr ->
+                    updateFn(
+                        target.uid,
+                        name,
+                        phone,
+                        address,
+                        idType,
+                        idNum,
+                        photoUrl,
+                        {
+                            onDone()
+                            editManualTarget = null
+                            topNotification.showSuccess(savedMsg)
+                        },
+                        onErr
+                    )
+                }
+            )
+        }
     }
 
     // Rejection Dialog with Mandatory Reason
@@ -620,6 +768,8 @@ fun MembersTab(
 @Composable
 fun MemberDetailDialog(
     member: MessMember,
+    canEdit: Boolean = false,
+    onEditClick: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -684,13 +834,25 @@ fun MemberDetailDialog(
                         fontWeight = FontWeight.ExtraBold,
                         color = CyanGlowLight
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("member_detail_close_button")
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (canEdit && onEditClick != null) {
+                            IconButton(
+                                onClick = onEditClick,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .testTag("member_detail_edit_button")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = str("edit_btn"), tint = EmeraldGlowLight)
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("member_detail_close_button")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                        }
                     }
                 }
 
@@ -835,7 +997,13 @@ fun MemberDetailDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         MemberDetailInfoRow(Icons.Default.Phone, str("phone"), member.phone.ifBlank { "-" })
-                        MemberDetailInfoRow(Icons.Default.Email, str("email"), member.email.ifBlank { "-" })
+                        MemberDetailInfoRow(
+                            Icons.Default.Email,
+                            str("email"),
+                            member.email.ifBlank {
+                                if (member.isOffline || member.uid.startsWith("MEM_")) str("no_email_label") else "-"
+                            }
+                        )
                         MemberDetailInfoRow(Icons.Default.Home, str("address"), member.address.ifBlank { "-" })
                         MemberDetailInfoRow(
                             Icons.Default.Badge,
@@ -1067,6 +1235,284 @@ private fun MemberAvatarBadge(
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 14.sp
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualMemberFormSheet(
+    existingMember: MessMember?,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        phone: String,
+        address: String,
+        idDocType: String,
+        idDocNumber: String,
+        photoUrl: String?,
+        openingDeposit: Double,
+        onDone: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit
+) {
+    val context = LocalContext.current
+    val isEdit = existingMember != null
+    val enterNameMsg = str("error_enter_name")
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var name by remember(existingMember?.uid) { mutableStateOf(existingMember?.name.orEmpty()) }
+    var phone by remember(existingMember?.uid) { mutableStateOf(existingMember?.phone.orEmpty()) }
+    var address by remember(existingMember?.uid) { mutableStateOf(existingMember?.address.orEmpty()) }
+    var idDocType by remember(existingMember?.uid) {
+        mutableStateOf(existingMember?.idDocType?.ifBlank { "National ID" } ?: "National ID")
+    }
+    var idDocNumber by remember(existingMember?.uid) { mutableStateOf(existingMember?.idDocNumber.orEmpty()) }
+    var photoUrl by remember(existingMember?.uid) { mutableStateOf(existingMember?.photoUrl) }
+    var openingDepositText by remember(existingMember?.uid) { mutableStateOf("") }
+    var isSaving by remember { mutableStateOf(false) }
+    var formError by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        uri?.let {
+            photoUrl = PhotoStorageHelper.persistProfileAvatarDataUri(
+                context,
+                it,
+                existingMember?.uid ?: "manual_${System.currentTimeMillis()}"
+            )
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Slate900,
+        contentColor = TextPrimary,
+        modifier = Modifier.testTag(if (isEdit) "edit_manual_member_sheet" else "add_manual_member_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isEdit) str("edit_member_title") else str("add_manual_member_title"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = EmeraldGlowLight
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                }
+            }
+
+            // Optional photo picker row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Slate800)
+                        .clickable {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!photoUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = PhotoStorageHelper.resolveImageModel(photoUrl),
+                            contentDescription = str("profile_photo"),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Icon(Icons.Default.AddAPhoto, contentDescription = str("profile_photo"), tint = CyanGlowLight)
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Slate700),
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Text(
+                        text = if (photoUrl.isNullOrBlank()) str("profile_photo") else str("profile_attached"),
+                        color = CyanGlowLight,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    name = it.take(80)
+                    formError = null
+                },
+                label = { Text(str("full_name_label")) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("manual_member_name_input")
+            )
+
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it.take(20) },
+                label = { Text(str("phone")) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("manual_member_phone_input")
+            )
+
+            OutlinedTextField(
+                value = address,
+                onValueChange = { address = it.take(140) },
+                label = { Text(str("address")) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("manual_member_address_input")
+            )
+
+            // Compact ID Document Type selector
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("National ID", "Student ID", "Passport").forEach { docOption ->
+                    val selected = idDocType == docOption
+                    Surface(
+                        onClick = { idDocType = docOption },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) CyanGlow.copy(alpha = 0.2f) else Slate850,
+                        border = BorderStroke(1.dp, if (selected) CyanGlowLight else Slate700),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(
+                                text = docOption,
+                                color = if (selected) CyanGlowLight else TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = idDocNumber,
+                onValueChange = { idDocNumber = it.take(50) },
+                label = { Text(str("id_doc_number_label")) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("manual_member_id_number_input")
+            )
+
+            if (!isEdit) {
+                OutlinedTextField(
+                    value = openingDepositText,
+                    onValueChange = { openingDepositText = it.take(12) },
+                    label = { Text(str("opening_deposit_optional")) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_member_deposit_input")
+                )
+            }
+
+            if (!formError.isNullOrBlank()) {
+                Text(
+                    text = formError!!,
+                    color = RoseGlow,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Button(
+                onClick = {
+                    val trimmedName = name.trim()
+                    if (trimmedName.isBlank()) {
+                        formError = enterNameMsg
+                        return@Button
+                    }
+                    val depositVal = if (isEdit || openingDepositText.isBlank()) {
+                        0.0
+                    } else {
+                        (MessDateHelper.parseLocalizedDouble(openingDepositText) ?: 0.0).coerceAtLeast(0.0)
+                    }
+                    isSaving = true
+                    formError = null
+                    onSave(
+                        trimmedName,
+                        phone.trim(),
+                        address.trim(),
+                        idDocType,
+                        idDocNumber.trim(),
+                        photoUrl,
+                        depositVal,
+                        { isSaving = false },
+                        { err ->
+                            isSaving = false
+                            formError = err
+                        }
+                    )
+                },
+                enabled = !isSaving,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldGlow,
+                    contentColor = Color.Black
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("save_manual_member_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.Black, strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(str("saving_dots"), fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(str("save"), fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                }
+            }
         }
     }
 }

@@ -148,6 +148,8 @@ fun MainAppContent(
     val leaveRequests by viewModel.leaveRequests.collectAsState()
     val auditLogs by viewModel.auditLogs.collectAsState()
     val backups by viewModel.backups.collectAsState()
+    val bazarRoster by viewModel.bazarRoster.collectAsState()
+    val cycleAdjustments by viewModel.cycleAdjustments.collectAsState()
 
     var isGoogleSignInLoading by remember { mutableStateOf(false) }
     var signInEventTick by rememberSaveable { mutableIntStateOf(0) }
@@ -585,7 +587,16 @@ fun MainAppContent(
                         viewModel.updateProfileDetails(name, phone, messName, onSuccess, onError)
                     },
                     onUpdateMealSystem = { count, slots, customName, cycleStart, cycleEnd, allowSelfMeal, onSuccess, onError ->
-                        viewModel.updateMealSystem(count, slots, customName, cycleStart, cycleEnd, allowSelfMeal, onSuccess, onError)
+                        viewModel.updateMealSystem(
+                            mealCountPerDay = count,
+                            enabledMealSlots = slots,
+                            customMealName = customName,
+                            cycleStartDate = cycleStart,
+                            cycleEndDate = cycleEnd,
+                            allowMemberSelfMeal = allowSelfMeal,
+                            onSuccess = onSuccess,
+                            onError = onError
+                        )
                     },
                     onAssignMemberRole = { targetUid, newRole, onSuccess, onError ->
                         viewModel.assignMemberRole(targetUid, newRole, onSuccess, onError)
@@ -665,6 +676,68 @@ fun MainAppContent(
                     },
                     openNoticesSignal = openNoticesSignal,
                     openMealsSignal = openMealsSignal,
+                    bazarRoster = bazarRoster,
+                    cycleAdjustments = cycleAdjustments,
+                    onUpdateExtendedSettings = { count, slots, customName, cycleStart, cycleEnd, allowSelfMeal, lowAlert, lowThresh, cutoffOn, bCut, lCut, dCut, cCut, onSuccess, onError ->
+                        viewModel.updateMealSystem(
+                            mealCountPerDay = count,
+                            enabledMealSlots = slots,
+                            customMealName = customName,
+                            cycleStartDate = cycleStart,
+                            cycleEndDate = cycleEnd,
+                            allowMemberSelfMeal = allowSelfMeal,
+                            lowFundAlertEnabled = lowAlert,
+                            lowFundThreshold = lowThresh,
+                            mealCutoffEnabled = cutoffOn,
+                            breakfastCutoffHour = bCut,
+                            lunchCutoffHour = lCut,
+                            dinnerCutoffHour = dCut,
+                            customCutoffHour = cCut,
+                            onSuccess = onSuccess,
+                            onError = onError
+                        )
+                    },
+                    onAddManualMember = { name, phone, address, docType, docNum, photoUrl, openingDep, onSuccess, onError ->
+                        viewModel.addManualMember(
+                            name = name,
+                            phone = phone,
+                            address = address,
+                            idDocType = docType,
+                            idDocNumber = docNum,
+                            photoUrl = photoUrl,
+                            openingDeposit = openingDep,
+                            onSuccess = { onSuccess() },
+                            onError = onError
+                        )
+                    },
+                    onUpdateManualMember = { uid, name, phone, address, docType, docNum, photoUrl, onSuccess, onError ->
+                        viewModel.updateManualMember(
+                            memberUid = uid,
+                            name = name,
+                            phone = phone,
+                            address = address,
+                            idDocType = docType,
+                            idDocNumber = docNum,
+                            photoUrl = photoUrl,
+                            onSuccess = onSuccess,
+                            onError = onError
+                        )
+                    },
+                    onSaveBazarDuty = { date, mUid, note, onSuccess, onError ->
+                        viewModel.saveBazarDuty(date, mUid, note, onSuccess, onError)
+                    },
+                    onAutoAssignBazar = { startDate, days, onSuccess, onError ->
+                        viewModel.autoAssignBazarRoster(startDate, days, onSuccess, onError)
+                    },
+                    onToggleBazarDone = { dutyId, completed, onError ->
+                        viewModel.toggleBazarCompleted(dutyId, completed, onError)
+                    },
+                    onDeleteBazarDuty = { dutyId, onSuccess, onError ->
+                        viewModel.deleteBazarDuty(dutyId, onSuccess, onError)
+                    },
+                    onCloseCycle = { nextStart, nextEnd, onSuccess, onError ->
+                        viewModel.closeCycleAndCarryForward(nextStart, nextEnd, onSuccess, onError)
+                    },
                     onSignOut = { performSignOut() }
                 )
             }
@@ -722,6 +795,11 @@ fun MainAppContent(
                     },
                     openNoticesSignal = openNoticesSignal,
                     openMealsSignal = openMealsSignal,
+                    bazarRoster = bazarRoster,
+                    cycleAdjustments = cycleAdjustments,
+                    onToggleBazarDone = { dutyId, completed, onError ->
+                        viewModel.toggleBazarCompleted(dutyId, completed, onError)
+                    },
                     onSignOut = { performSignOut() }
                 )
             }

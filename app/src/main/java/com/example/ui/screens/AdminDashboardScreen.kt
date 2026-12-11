@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.model.*
+import com.example.ui.components.BazarDutyOverviewCard
+import com.example.ui.components.BazarManageSheet
 import com.example.ui.components.DarkNeonLensBottomBar
 import com.example.ui.components.DashboardBottomNavItem
 import com.example.ui.components.DashboardSideMenuSheet
@@ -142,12 +144,83 @@ fun AdminDashboardScreen(
         onError: (String) -> Unit
     ) -> Unit = { _, _, _, onSuccess, _ -> onSuccess() },
     openMealsSignal: Int = 0,
+    bazarRoster: List<BazarDuty> = emptyList(),
+    cycleAdjustments: List<CycleAdjustment> = emptyList(),
+    onUpdateExtendedSettings: ((
+        mealCountPerDay: Int,
+        enabledMealSlots: List<String>,
+        customMealName: String,
+        cycleStartDate: String,
+        cycleEndDate: String,
+        allowMemberSelfMeal: Boolean,
+        lowFundAlertEnabled: Boolean,
+        lowFundThreshold: Double,
+        mealCutoffEnabled: Boolean,
+        breakfastCutoffHour: Int,
+        lunchCutoffHour: Int,
+        dinnerCutoffHour: Int,
+        customCutoffHour: Int,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onAddManualMember: ((
+        name: String,
+        phone: String,
+        address: String,
+        idDocType: String,
+        idDocNumber: String,
+        photoUrl: String?,
+        openingDeposit: Double,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onUpdateManualMember: ((
+        memberUid: String,
+        name: String,
+        phone: String,
+        address: String,
+        idDocType: String,
+        idDocNumber: String,
+        photoUrl: String?,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onSaveBazarDuty: ((
+        date: String,
+        memberUid: String,
+        note: String?,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onAutoAssignBazar: ((
+        startDate: String,
+        days: Int,
+        onSuccess: (Int) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onToggleBazarDone: ((
+        dutyId: String,
+        completed: Boolean,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onDeleteBazarDuty: ((
+        dutyId: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onCloseCycle: ((
+        nextStartDate: String,
+        nextEndDate: String,
+        onSuccess: (Int) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
     // Default landing tab is HOME (Overview) centered in the 5-item Dark Neon Lens bar
     var currentTab by rememberSaveable { mutableStateOf(DashboardTab.OVERVIEW) }
     var membersInitialSection by remember { mutableStateOf(MembersSection.ACTIVE) }
     var requestsInitialTab by remember { mutableStateOf(AdminRequestTab.MEMBER) }
+    var showBazarManageSheet by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -393,8 +466,16 @@ fun AdminDashboardScreen(
                                 summary = summary,
                                 mess = mess,
                                 activeCycle = activeCycle,
+                                currentUid = adminUid,
+                                bazarRoster = bazarRoster,
                                 pendingMealOffRequests = pendingMealReqCount,
                                 pendingLeaveRequests = pendingLeaveReqCount,
+                                onToggleBazarDone = { dutyId, completed ->
+                                    onToggleBazarDone?.invoke(dutyId, completed) { err ->
+                                        topNotification.showError(err)
+                                    }
+                                },
+                                onOpenBazarManage = { showBazarManageSheet = true },
                                 onNavigateToMembers = {
                                     membersInitialSection = MembersSection.ACTIVE
                                     currentTab = DashboardTab.MEMBERS
@@ -455,11 +536,19 @@ fun AdminDashboardScreen(
                                 currentUserName = resolvedName,
                                 messName = mess?.name ?: "SB-MessMate",
                                 isAdmin = true,
-                                mess = mess
+                                mess = mess,
+                                cycleAdjustments = cycleAdjustments
                             )
                             DashboardTab.MEAL_SYSTEM -> MealSystemScreen(
                                 mess = mess,
-                                onSaveMealSystem = onUpdateMealSystem
+                                onSaveMealSystem = onUpdateMealSystem,
+                                onSaveExtendedSettings = onUpdateExtendedSettings,
+                                summary = summary,
+                                members = members,
+                                meals = meals,
+                                deposits = deposits,
+                                cycleAdjustments = cycleAdjustments,
+                                onCloseCycle = onCloseCycle
                             )
                             DashboardTab.MEMBERS -> MembersTab(
                                 members = members,
@@ -470,7 +559,9 @@ fun AdminDashboardScreen(
                                 onReactivate = onReactivateMember,
                                 onRemove = onRemoveMember,
                                 isAdmin = true,
-                                initialSection = membersInitialSection
+                                initialSection = membersInitialSection,
+                                onAddManualMember = onAddManualMember,
+                                onUpdateManualMember = onUpdateManualMember
                             )
                             DashboardTab.NOTICES -> NoticesTab(
                                 notices = notices,
@@ -515,6 +606,23 @@ fun AdminDashboardScreen(
             }
         }
     }
+
+    if (showBazarManageSheet) {
+        BazarManageSheet(
+            members = members,
+            bazarRoster = bazarRoster,
+            onDismiss = { showBazarManageSheet = false },
+            onSaveDuty = { date, memberUid, note, onSuccess, onError ->
+                onSaveBazarDuty?.invoke(date, memberUid, note, onSuccess, onError) ?: onSuccess()
+            },
+            onAutoAssign7Days = { startDate, days, onSuccess, onError ->
+                onAutoAssignBazar?.invoke(startDate, days, onSuccess, onError) ?: onSuccess(0)
+            },
+            onDeleteDuty = { dutyId, onSuccess, onError ->
+                onDeleteBazarDuty?.invoke(dutyId, onSuccess, onError) ?: onSuccess()
+            }
+        )
+    }
 }
 
 @Composable
@@ -522,8 +630,12 @@ private fun OverviewTabContent(
     summary: FinancialSummary,
     mess: Mess?,
     activeCycle: MessBillingCycle,
+    currentUid: String = "",
+    bazarRoster: List<BazarDuty> = emptyList(),
     pendingMealOffRequests: Int = 0,
     pendingLeaveRequests: Int = 0,
+    onToggleBazarDone: (dutyId: String, completed: Boolean) -> Unit = { _, _ -> },
+    onOpenBazarManage: () -> Unit = {},
     onNavigateToMembers: () -> Unit,
     onNavigateToRequests: (AdminRequestTab) -> Unit,
     onNavigateToMeals: () -> Unit,
@@ -721,11 +833,60 @@ private fun OverviewTabContent(
             }
         }
 
+        // Low Fund Alert Banner (if enabled & below threshold)
+        if (mess?.lowFundAlertEnabled == true && summary.fundBalance < mess.lowFundThreshold) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = RoseGlow.copy(alpha = 0.14f),
+                    border = BorderStroke(0.8.dp, RoseGlow.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigateToLedger() }
+                        .testTag("admin_low_fund_alert_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.WarningAmber, contentDescription = str("low_fund_warning_banner"), tint = RoseGlow)
+                            Text(
+                                text = "${str("low_fund_warning_banner")} • ৳${"%.0f".format(summary.fundBalance)}",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = RoseGlow)
+                    }
+                }
+            }
+        }
+
+        // Bazar Duty Roster (Today & Tomorrow)
+        item {
+            BazarDutyOverviewCard(
+                bazarRoster = bazarRoster,
+                isAdmin = true,
+                currentUid = currentUid,
+                onToggleDone = onToggleBazarDone,
+                onOpenManage = onOpenBazarManage
+            )
+        }
+
         // 8 Overview Cards Grid (no top Overview title)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     StatCard(
@@ -733,7 +894,9 @@ private fun OverviewTabContent(
                         value = "${summary.totalActiveMembers}/${mess?.memberLimit ?: 20}",
                         icon = Icons.Default.People,
                         accentColor = CyanGlow,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToMembers
                     )
                     StatCard(
@@ -741,13 +904,17 @@ private fun OverviewTabContent(
                         value = "৳${"%.2f".format(summary.mealRate)}",
                         icon = Icons.Default.Calculate,
                         accentColor = CyanGlowLight,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToLedger
                     )
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     StatCard(
@@ -755,7 +922,9 @@ private fun OverviewTabContent(
                         value = "${summary.totalMeals}",
                         icon = Icons.Default.Restaurant,
                         accentColor = EmeraldGlow,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToMeals
                     )
                     StatCard(
@@ -763,13 +932,17 @@ private fun OverviewTabContent(
                         value = "৳${"%.2f".format(summary.totalExpenses)}",
                         icon = Icons.Default.ShoppingBag,
                         accentColor = AmberGlow,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToExpenses
                     )
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     StatCard(
@@ -777,7 +950,9 @@ private fun OverviewTabContent(
                         value = "৳${"%.2f".format(summary.totalDeposits)}",
                         icon = Icons.Default.Savings,
                         accentColor = EmeraldGlowLight,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToDeposits
                     )
                     StatCard(
@@ -785,13 +960,17 @@ private fun OverviewTabContent(
                         value = "৳${"%.2f".format(summary.fundBalance)}",
                         icon = Icons.Default.AccountBalanceWallet,
                         accentColor = if (summary.fundBalance >= 0) EmeraldGlow else RoseGlow,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToLedger
                     )
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     StatCard(
@@ -799,7 +978,9 @@ private fun OverviewTabContent(
                         value = "৳${"%.2f".format(summary.totalAdvance)}",
                         icon = Icons.AutoMirrored.Filled.TrendingUp,
                         accentColor = EmeraldGlow,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToLedger
                     )
                     StatCard(
@@ -807,7 +988,9 @@ private fun OverviewTabContent(
                         value = "৳${"%.2f".format(summary.totalOutstanding)}",
                         icon = Icons.Default.PriorityHigh,
                         accentColor = RoseGlow,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onNavigateToLedger
                     )
                 }
@@ -930,6 +1113,11 @@ private fun formatActivityActionTitle(action: String, isBn: Boolean): String {
         "REJECT_LEAVE_REQUEST" -> if (isBn) "বিদায় অনুরোধ বাতিল" else "Leave Declined"
         "REGENERATE_SECRET_KEY", "ENABLE_SECRET_KEY", "DISABLE_SECRET_KEY" -> if (isBn) "মেস কি আপডেট" else "Mess Key Updated"
         "CREATE_MESS" -> if (isBn) "মেস তৈরি" else "Mess Created"
+        "ADD_MANUAL_MEMBER" -> if (isBn) "অফলাইন সদস্য যোগ" else "Member Added"
+        "UPDATE_MANUAL_MEMBER" -> if (isBn) "সদস্যের তথ্য আপডেট" else "Member Updated"
+        "ASSIGN_BAZAR" -> if (isBn) "বাজারের পালা নির্ধারণ" else "Bazar Duty Assigned"
+        "AUTO_ASSIGN_BAZAR" -> if (isBn) "৭ দিনের বাজার পালা" else "7-Day Bazar Roster"
+        "CLOSE_CYCLE" -> if (isBn) "মাস ক্লোজ ও ব্যালেন্স ট্রান্সফার" else "Month Closed"
         else -> action.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
     }
 }

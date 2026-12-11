@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.model.*
+import com.example.ui.components.BazarDutyOverviewCard
 import com.example.ui.components.DarkNeonLensBottomBar
 import com.example.ui.components.DashboardBottomNavItem
 import com.example.ui.components.DashboardSideMenuSheet
@@ -107,6 +108,9 @@ fun MemberDashboardScreen(
         onError: (String) -> Unit
     ) -> Unit = { _, _, onSuccess, _ -> onSuccess() },
     openMealsSignal: Int = 0,
+    bazarRoster: List<BazarDuty> = emptyList(),
+    cycleAdjustments: List<CycleAdjustment> = emptyList(),
+    onToggleBazarDone: ((dutyId: String, completed: Boolean, onError: (String) -> Unit) -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
     // Default landing tab is HOME centered in Member Bar (Meal, Expense, Home, Members, Notice)
@@ -215,8 +219,13 @@ fun MemberDashboardScreen(
     val myUid = currentMember?.uid?.takeIf { it.isNotBlank() } ?: currentProfile?.uid ?: ""
     val myMeals = cycleMeals.filter { it.memberUid == myUid }.sumOf { it.totalMeals }
     val myDeposits = cycleDeposits.filter { !it.deleted && it.memberUid == myUid }.sumOf { it.amount }
+    val myCarryForward = remember(cycleAdjustments, activeCycle, myUid) {
+        cycleAdjustments
+            .filter { it.cycleStartDate == activeCycle.startDate && it.memberUid == myUid }
+            .sumOf { it.amount }
+    }
     val myCost = myMeals * mealRate
-    val myNet = myDeposits - myCost
+    val myNet = myCarryForward + myDeposits - myCost
 
     val baseSlots = mess?.enabledMealSlots?.ifEmpty { listOf("BREAKFAST", "LUNCH", "DINNER") }
         ?: listOf("BREAKFAST", "LUNCH", "DINNER")
@@ -427,7 +436,8 @@ fun MemberDashboardScreen(
                                         currentUserName = resolvedName,
                                         messName = mess?.name ?: "SB-MessMate",
                                         isAdmin = false,
-                                        mess = mess
+                                        mess = mess,
+                                        cycleAdjustments = cycleAdjustments
                                     )
                                 },
                                 onToggleDailyMeal = unifiedDailyToggle,
@@ -567,11 +577,28 @@ fun MemberDashboardScreen(
                                                 Text(str("deposits_title"), color = TextSecondary, fontSize = 13.sp)
                                                 Text("৳${"%.2f".format(myDeposits)}", color = EmeraldGlowLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                             }
+                                            if (myCarryForward != 0.0) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Text(str("carried_forward"), color = TextSecondary, fontSize = 13.sp)
+                                                    val sign = if (myCarryForward >= 0) "+" else "-"
+                                                    Text(
+                                                        "$sign৳${"%.2f".format(kotlin.math.abs(myCarryForward))}",
+                                                        color = if (myCarryForward >= 0) EmeraldGlowLight else RoseGlow,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp
+                                                    )
+                                                }
+                                            }
                                             HorizontalDivider(color = Slate700.copy(alpha = 0.7f))
                                             val toReceiveAmount = if (myNet > 0.005) myNet else 0.0
                                             val dueAmount = if (myNet < -0.005) -myNet else 0.0
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(IntrinsicSize.Max),
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Surface(
@@ -583,6 +610,7 @@ fun MemberDashboardScreen(
                                                     ),
                                                     modifier = Modifier
                                                         .weight(1f)
+                                                        .fillMaxHeight()
                                                         .testTag("member_balance_to_receive_card")
                                                 ) {
                                                     Column(
@@ -615,6 +643,7 @@ fun MemberDashboardScreen(
                                                     ),
                                                     modifier = Modifier
                                                         .weight(1f)
+                                                        .fillMaxHeight()
                                                         .testTag("member_balance_due_card")
                                                 ) {
                                                     Column(
@@ -641,6 +670,22 @@ fun MemberDashboardScreen(
                                             }
                                         }
                                     }
+                                }
+
+                                // Bazar Duty Roster (Today & Tomorrow)
+                                item {
+                                    BazarDutyOverviewCard(
+                                        bazarRoster = bazarRoster,
+                                        isAdmin = false,
+                                        currentUid = myUid,
+                                        onToggleDone = if (onToggleBazarDone != null) {
+                                            { dutyId, completed ->
+                                                onToggleBazarDone(dutyId, completed) { err ->
+                                                    topNotification.showError(err)
+                                                }
+                                            }
+                                        } else null
+                                    )
                                 }
 
                                 // Quick Jump Card to Member's Monthly Meal History
@@ -721,7 +766,9 @@ fun MemberDashboardScreen(
 
                                 item {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Max),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         StatCard(
@@ -729,7 +776,9 @@ fun MemberDashboardScreen(
                                             value = "৳${"%.2f".format(mealRate)}",
                                             icon = Icons.Default.Calculate,
                                             accentColor = CyanGlow,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
                                             onClick = {
                                                 requestedMealSubTab = MemberMealSubTab.LEDGER
                                                 currentNav = DashboardBottomNavItem.MEAL
@@ -740,7 +789,9 @@ fun MemberDashboardScreen(
                                             value = "$totalMeals",
                                             icon = Icons.Default.Restaurant,
                                             accentColor = EmeraldGlow,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
                                             onClick = {
                                                 requestedMealSubTab = MemberMealSubTab.DAILY
                                                 currentNav = DashboardBottomNavItem.MEAL
@@ -751,7 +802,9 @@ fun MemberDashboardScreen(
 
                                 item {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Max),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         StatCard(
@@ -759,7 +812,9 @@ fun MemberDashboardScreen(
                                             value = "৳${"%.2f".format(totalExpenses)}",
                                             icon = Icons.Default.ShoppingCart,
                                             accentColor = AmberGlow,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
                                             onClick = { currentNav = DashboardBottomNavItem.EXPENSE }
                                         )
                                         StatCard(
@@ -767,7 +822,9 @@ fun MemberDashboardScreen(
                                             value = "${allMembers.count { it.status == "ACTIVE" }}",
                                             icon = Icons.Default.People,
                                             accentColor = PurpleGlow,
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
                                             onClick = { currentNav = DashboardBottomNavItem.MEMBERS }
                                         )
                                     }
