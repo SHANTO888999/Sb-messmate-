@@ -1,0 +1,327 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active mess membership pointer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "idDocType": { "type": "string" },
+        "idDocNumber": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "currentMessId": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "MEMBER", "MEAL_MANAGER", "MARKET_MANAGER", "ACCOUNTANT"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"] },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "status", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "MessInvite": {
+      "title": "MessInvite",
+      "description": "Secret-key indexed lookup document enabling join-by-key without exposing mess list queries.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "messName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "secretKey": { "type": "string" },
+        "secretKeyEnabled": { "type": "boolean" },
+        "memberLimit": { "type": "integer" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "messName", "ownerUid", "secretKey", "secretKeyEnabled", "memberLimit", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Mess": {
+      "title": "Mess",
+      "description": "Core mess community configuration, owner identity, and authorized member UIDs.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "address": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "secretKey": { "type": "string" },
+        "secretKeyExpiry": { "type": "number" },
+        "secretKeyEnabled": { "type": "boolean" },
+        "memberLimit": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "SUSPENDED", "CLOSED"] },
+        "openingFundBalance": { "type": "number" },
+        "monthStartDay": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "mealCountPerDay": { "type": "integer" },
+        "enabledMealSlots": { "type": "array" },
+        "customMealName": { "type": "string" },
+        "cycleStartDate": { "type": "string" },
+        "cycleEndDate": { "type": "string" },
+        "allowMemberSelfMeal": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "address", "ownerUid", "ownerName", "ownerEmail", "secretKey", "secretKeyEnabled", "memberLimit", "status", "memberUids", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "MessMember": {
+      "title": "MessMember",
+      "description": "Resident or join applicant inside a mess.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "idDocType": { "type": "string" },
+        "idDocNumber": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"] },
+        "joiningDate": { "type": "number" },
+        "leftAt": { "type": "number" },
+        "rejectionReason": { "type": "string" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "messId", "ownerUid", "memberUids", "name", "email", "role", "status", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "MealEntry": {
+      "title": "MealEntry",
+      "description": "Daily meal breakdown recorded for a mess member.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "date": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "breakfast": { "type": "number" },
+        "lunch": { "type": "number" },
+        "dinner": { "type": "number" },
+        "snacks": { "type": "number" },
+        "totalMeals": { "type": "number" },
+        "updatedBy": { "type": "string" },
+        "editReason": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "date", "memberUid", "memberName", "totalMeals", "updatedBy", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "MarketExpense": {
+      "title": "MarketExpense",
+      "description": "Shared bazar/market expense entry for a mess.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "amount": { "type": "number" },
+        "description": { "type": "string" },
+        "date": { "type": "string" },
+        "category": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "receiptUrl": { "type": "string" },
+        "editReason": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "amount", "description", "date", "category", "recordedBy", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "Member deposit transaction into mess fund.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "amount": { "type": "number" },
+        "date": { "type": "string" },
+        "description": { "type": "string" },
+        "reference": { "type": "string" },
+        "recordedBy": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "memberUid", "memberName", "amount", "date", "recordedBy", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Mess announcement published by Admin.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "isPinned": { "type": "boolean" },
+        "authorName": { "type": "string" },
+        "date": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "title", "content", "isPinned", "authorName", "date", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit log for mess actions.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "module": { "type": "string" },
+        "targetId": { "type": "string" },
+        "previousValues": { "type": "string" },
+        "newValues": { "type": "string" },
+        "reason": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "actorUid", "actorName", "actorRole", "action", "module", "targetId", "serverCreatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Snapshot summary backup created by mess Admin.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "totalMembers": { "type": "integer" },
+        "totalMeals": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "totalDeposits": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "totalMembers", "totalMeals", "totalExpenses", "totalDeposits", "createdBy", "serverCreatedAt"]
+    },
+    "MealOffRequest": {
+      "title": "MealOffRequest",
+      "description": "Member request to keep daily or specific meal slots off for given dates.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "slots": { "type": "array" },
+        "allSlots": { "type": "boolean" },
+        "requestType": { "type": "string", "enum": ["OFF", "EXTRA", "MIXED"] },
+        "dayPlansJson": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedBy": { "type": "string" },
+        "reviewedAt": { "type": "number" },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "memberUid", "memberName", "startDate", "endDate", "slots", "allSlots", "status", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Member request to leave the mess, reviewed by mess Admin.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberUid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "memberEmail": { "type": "string" },
+        "memberPhone": { "type": "string" },
+        "netBalance": { "type": "number" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedBy": { "type": "string" },
+        "reviewedAt": { "type": "number" },
+        "rejectionReason": { "type": "string" },
+        "createdAt": { "type": "number" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerUid", "memberUids", "memberUid", "memberName", "status", "serverCreatedAt", "serverUpdatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles and active mess pointers."
+    },
+    "/messInvites/{secretKey}": {
+      "schema": { "$ref": "#/entities/MessInvite" },
+      "description": "Exact-key invite lookup for joining a mess on Spark plan."
+    },
+    "/messes/{messId}": {
+      "schema": { "$ref": "#/entities/Mess" },
+      "description": "Mess communities owned by an admin UID and shared with approved members."
+    },
+    "/messes/{messId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MessMember" },
+      "description": "Members and pending join requests for a mess."
+    },
+    "/messes/{messId}/meals/{mealId}": {
+      "schema": { "$ref": "#/entities/MealEntry" },
+      "description": "Meal entries scoped to a mess."
+    },
+    "/messes/{messId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/MarketExpense" },
+      "description": "Market expense entries scoped to a mess."
+    },
+    "/messes/{messId}/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/Deposit" },
+      "description": "Deposit entries scoped to a mess."
+    },
+    "/messes/{messId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/Notice" },
+      "description": "Mess notices published by the mess admin."
+    },
+    "/messes/{messId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail entries for a mess."
+    },
+    "/messes/{messId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Recovery snapshot summaries for a mess."
+    },
+    "/messes/{messId}/mealOffRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MealOffRequest" },
+      "description": "Member meal requests (off and extra meals) reviewed by mess Admin."
+    },
+    "/messes/{messId}/leaveRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Member leave requests reviewed by mess Admin."
+    }
+  }
+}

@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,8 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FactCheck
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,61 +30,69 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.*
-import com.example.data.network.BackendService
 import com.example.ui.components.EmptyGlassState
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalTopNotification
+import com.example.ui.components.ModalTopNotificationBanner
+import com.example.ui.components.TopNotificationType
 import com.example.ui.theme.*
-import com.example.util.AppLanguage
 import com.example.util.LocalLanguage
-import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.util.str
 
 @Composable
 fun NoticesTab(
     notices: List<Notice>,
-    onPublishNotice: (title: String, content: String, isPinned: Boolean) -> Unit,
+    onPublishNotice: (
+        title: String,
+        content: String,
+        isPinned: Boolean,
+        notifyAdmin: Boolean,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit,
     isAdmin: Boolean = true
 ) {
+    val topNotification = LocalTopNotification.current
     var showDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("Notice Board", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text("Official announcements & mess updates", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            if (isAdmin) {
+        if (isAdmin) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Button(
                     onClick = { showDialog = true },
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_new_notice_dialog_button")
                 ) {
                     Icon(Icons.Default.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Notice", fontWeight = FontWeight.Bold)
+                    Text(str("new_notice"), fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         if (notices.isEmpty()) {
-            EmptyGlassState(message = "No notices posted yet.", icon = Icons.Default.Campaign)
+            EmptyGlassState(message = str("no_notices_yet"), icon = Icons.Default.Campaign)
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(notices.sortedByDescending { it.isPinned }, key = { it.id }) { item ->
+                items(
+                    notices.sortedWith(compareByDescending<Notice> { it.isPinned }.thenByDescending { it.timestamp }),
+                    key = { it.id }
+                ) { item ->
                     GlassCard(
                         borderColor = if (item.isPinned) AmberGlow.copy(alpha = 0.5f) else Slate700,
                         backgroundColor = Slate850,
@@ -102,14 +109,14 @@ fun NoticesTab(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     if (item.isPinned) {
-                                        Icon(Icons.Default.PushPin, contentDescription = "Pinned", tint = AmberGlow, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.PushPin, contentDescription = null, tint = AmberGlow, modifier = Modifier.size(16.dp))
                                     }
                                     Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimary)
                                 }
                                 Text(item.date, style = MaterialTheme.typography.bodySmall, color = TextSecondary, fontSize = 11.sp)
                             }
                             Text(item.content, style = MaterialTheme.typography.bodyMedium, color = Slate200, lineHeight = 20.sp)
-                            Text("Posted by: ${item.authorName}", style = MaterialTheme.typography.bodySmall, color = CyanGlowLight, fontSize = 11.sp)
+                            Text(item.authorName, style = MaterialTheme.typography.bodySmall, color = CyanGlowLight, fontSize = 11.sp)
                         }
                     }
                 }
@@ -121,50 +128,161 @@ fun NoticesTab(
         var title by remember { mutableStateOf("") }
         var content by remember { mutableStateOf("") }
         var isPinned by remember { mutableStateOf(false) }
+        var notifyAdmin by remember { mutableStateOf(false) }
+        var isPublishing by remember { mutableStateOf(false) }
+        var modalError by remember { mutableStateOf<String?>(null) }
+
+        val noticePublishedMsg = str("notice_published")
+        val enterNoticeMsg = str("error_enter_notice")
 
         AlertDialog(
-            onDismissRequest = { showDialog = false },
-            title = { Text("Publish Mess Notice", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            onDismissRequest = { if (!isPublishing) showDialog = false },
+            title = { Text(str("new_notice"), color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModalTopNotificationBanner(
+                        message = modalError,
+                        type = TopNotificationType.ERROR,
+                        onDismiss = { modalError = null }
+                    )
                     OutlinedTextField(
                         value = title,
-                        onValueChange = { title = it },
-                        label = { Text("Notice Title") },
-                        modifier = Modifier.fillMaxWidth()
+                        onValueChange = {
+                            title = it
+                            modalError = null
+                        },
+                        enabled = !isPublishing,
+                        label = { Text(str("notice_title")) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_notice_title")
                     )
                     OutlinedTextField(
                         value = content,
                         onValueChange = { content = it },
-                        label = { Text("Announcement Content") },
+                        label = { Text(str("notice_message")) },
                         minLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_notice_content")
                     )
+
+                    Text(
+                        text = str("notification_recipients"),
+                        color = CyanGlowLight,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = { notifyAdmin = false },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (!notifyAdmin) CyanGlow.copy(alpha = 0.16f) else Slate850,
+                            border = BorderStroke(1.dp, if (!notifyAdmin) CyanGlow else Slate700),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("notice_target_members_only")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RadioButton(
+                                    selected = !notifyAdmin,
+                                    onClick = { notifyAdmin = false }
+                                )
+                                Text(
+                                    text = str("notify_members_only"),
+                                    color = if (!notifyAdmin) CyanGlowLight else TextSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { notifyAdmin = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (notifyAdmin) EmeraldGlow.copy(alpha = 0.16f) else Slate850,
+                            border = BorderStroke(1.dp, if (notifyAdmin) EmeraldGlow else Slate700),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("notice_target_everyone")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RadioButton(
+                                    selected = notifyAdmin,
+                                    onClick = { notifyAdmin = true }
+                                )
+                                Text(
+                                    text = str("notify_everyone_including_me"),
+                                    color = if (notifyAdmin) EmeraldGlowLight else TextSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Checkbox(checked = isPinned, onCheckedChange = { isPinned = it })
-                        Text("Pin to top of Notice Board", color = TextPrimary, fontSize = 13.sp)
+                        Text(str("pin_to_top"), color = TextPrimary, fontSize = 13.sp)
                     }
                 }
             },
             confirmButton = {
                 Button(
+                    enabled = !isPublishing,
                     onClick = {
-                        if (title.isNotBlank() && content.isNotBlank()) {
-                            onPublishNotice(title, content, isPinned)
-                            showDialog = false
+                        if (title.isBlank() || content.isBlank()) {
+                            modalError = enterNoticeMsg
+                            topNotification.showError(enterNoticeMsg)
+                        } else {
+                            isPublishing = true
+                            modalError = null
+                            onPublishNotice(
+                                title.trim(),
+                                content.trim(),
+                                isPinned,
+                                notifyAdmin,
+                                {
+                                    isPublishing = false
+                                    showDialog = false
+                                    topNotification.showSuccess(noticePublishedMsg)
+                                },
+                                { err ->
+                                    isPublishing = false
+                                    modalError = err
+                                    topNotification.showError(err)
+                                }
+                            )
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black),
+                    modifier = Modifier.testTag("publish_notice_button")
                 ) {
-                    Text("Publish", fontWeight = FontWeight.Bold)
+                    Text(if (isPublishing) str("saving_dots") else str("publish"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                TextButton(
+                    enabled = !isPublishing,
+                    onClick = { showDialog = false }
+                ) {
+                    Text(str("cancel"), color = TextSecondary)
                 }
             },
             containerColor = Slate900
@@ -172,102 +290,61 @@ fun NoticesTab(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsAndBackupTab(
     mess: Mess?,
-    onRegenerateKey: () -> Unit,
-    onToggleKey: (Boolean) -> Unit,
-    onCreateBackup: ((BackupRecord) -> Unit) -> Unit,
-    auditLogs: List<AuditLog>,
-    backups: List<BackupRecord>
+    members: List<MessMember> = emptyList(),
+    currentUid: String = "",
+    onRegenerateKey: (
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { onSuccess, _ -> onSuccess() },
+    onToggleKey: (
+        enabled: Boolean,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, onSuccess, _ -> onSuccess() },
+    onAssignMemberRole: (
+        targetUid: String,
+        newRole: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, onSuccess, _ -> onSuccess() },
+    onTransferOwnership: (
+        targetUid: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, onSuccess, _ -> onSuccess() },
+    onSignOut: () -> Unit = {}
 ) {
-    val context = LocalContext.current
+    val topNotification = LocalTopNotification.current
     val clipboard = LocalClipboardManager.current
-    val coroutineScope = rememberCoroutineScope()
-    val backendService = remember { BackendService() }
     val langState = LocalLanguage.current
-    val isBengali = langState.currentLanguage == AppLanguage.BENGALI
 
-    var isSendingTestEmail by remember { mutableStateOf(false) }
-    var testEmailResult by remember { mutableStateOf<String?>(null) }
-    var showSetupGuideDialog by remember { mutableStateOf(false) }
     var showRegenerateDialog by remember { mutableStateOf(false) }
-    var showBackupsDialog by remember { mutableStateOf(false) }
-    var showAuditLogsDialog by remember { mutableStateOf(false) }
+    var showAdminMaintainSheet by remember { mutableStateOf(false) }
+    var transferTarget by remember { mutableStateOf<MessMember?>(null) }
+    var isUpdatingRole by remember { mutableStateOf(false) }
+    var maintainModalError by remember { mutableStateOf<String?>(null) }
+
+    val activeMembers = remember(members) { members.filter { it.status == "ACTIVE" } }
+    val elevatedRolesCount = remember(activeMembers) {
+        activeMembers.count { it.role == "ADMIN" || it.role == "CASHIER" }
+    }
+    val isPrimaryOwner = currentUid.isNotBlank() && (mess?.ownerUid.isNullOrBlank() || currentUid == mess?.ownerUid)
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .testTag("admin_settings_screen"),
         contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Mess Overview Summary Banner
+        // Card 1: Mess Key
         item {
-            GlassCard(
-                borderColor = CyanGlow.copy(alpha = 0.35f),
-                backgroundColor = Slate850,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CyanGlow.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = CyanGlowLight,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = mess?.name?.ifBlank { "SB-MessMate" } ?: "SB-MessMate",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${mess?.ownerName ?: "Admin"} • ${mess?.memberLimit ?: 20} Member Capacity",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = EmeraldGlow.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = mess?.status ?: "ACTIVE",
-                            color = EmeraldGlowLight,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Section 1: Access & Security
-        item {
-            SettingsSectionGroup(title = "ACCESS & SECURITY") {
-                // Row: Enable / Disable Secret Key
+            SettingsSectionGroup(title = str("mess_key")) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -279,35 +356,47 @@ fun SettingsAndBackupTab(
                     SettingsIconBadge(icon = Icons.Default.Lock, tint = CyanGlow)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Secret Key Entry Gate",
+                            text = str("join_requests"),
                             color = TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
                         Text(
-                            text = if (mess?.secretKeyEnabled != false) "Members can submit join requests" else "New join requests paused",
+                            text = if (mess?.secretKeyEnabled != false) str("open") else str("paused"),
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
                     }
+                    val joiningOpenMsg = str("joining_open")
+                    val joiningPausedMsg = str("joining_paused")
                     Switch(
                         checked = mess?.secretKeyEnabled ?: true,
-                        onCheckedChange = { onToggleKey(it) },
+                        onCheckedChange = { enabled ->
+                            onToggleKey(
+                                enabled,
+                                {
+                                    topNotification.showSuccess(if (enabled) joiningOpenMsg else joiningPausedMsg)
+                                },
+                                { err ->
+                                    topNotification.showError(err)
+                                }
+                            )
+                        },
                         modifier = Modifier.testTag("settings_secret_key_switch")
                     )
                 }
 
                 SettingsRowDivider()
 
-                // Row: Mess Secret Key + Copy + Regenerate
                 val keyText = mess?.secretKey?.takeIf { it.isNotBlank() } ?: "MESS-XXXX-YYYY"
+                val copiedLabel = str("copied_to_clipboard")
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 64.dp)
                         .clickable {
                             clipboard.setText(AnnotatedString(keyText))
-                            Toast.makeText(context, "Secret Key copied: $keyText", Toast.LENGTH_SHORT).show()
+                            topNotification.showInfo("$copiedLabel: $keyText")
                         }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                         .testTag("settings_copy_key_row"),
@@ -317,7 +406,7 @@ fun SettingsAndBackupTab(
                     SettingsIconBadge(icon = Icons.Default.Key, tint = AmberGlow)
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Mess Secret Key",
+                            text = str("secret_key"),
                             color = TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
@@ -329,22 +418,17 @@ fun SettingsAndBackupTab(
                             fontSize = 15.sp,
                             letterSpacing = 1.sp
                         )
-                        Text(
-                            text = "Tap row to copy key",
-                            color = TextMuted,
-                            fontSize = 10.sp
-                        )
                     }
 
                     IconButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(keyText))
-                            Toast.makeText(context, "Copied $keyText", Toast.LENGTH_SHORT).show()
+                            topNotification.showInfo("$copiedLabel: $keyText")
                         }
                     ) {
                         Icon(
                             imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Copy Secret Key",
+                            contentDescription = str("secret_key"),
                             tint = CyanGlowLight,
                             modifier = Modifier.size(19.dp)
                         )
@@ -359,233 +443,99 @@ fun SettingsAndBackupTab(
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 44.dp)
                             .testTag("settings_regenerate_key_button")
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Rotate", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(str("rotate"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
-        // Section 2: Email & OTP Delivery
+        // Card 2: Admin Maintain (opens bottom sheet to manage Co-Admins, Cashier & Ownership Transfer)
         item {
-            SettingsSectionGroup(title = "EMAIL & OTP DELIVERY") {
-                // Status row
-                SettingsInfoRow(
-                    icon = Icons.Default.MarkEmailRead,
-                    iconTint = EmeraldGlow,
-                    title = "Transactional Mailer",
-                    subtitle = "Resend API • SendGrid • Gmail SMTP",
-                    badgeText = "LIVE",
-                    badgeColor = EmeraldGlow
-                )
-
-                SettingsRowDivider()
-
-                // Send Test Email row
+            SettingsSectionGroup(title = str("admin_maintain")) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .clickable(enabled = !isSendingTestEmail) {
-                            val targetEmail = mess?.ownerEmail?.takeIf { it.isNotBlank() } ?: "test@gmail.com"
-                            isSendingTestEmail = true
-                            testEmailResult = null
-                            coroutineScope.launch {
-                                val res = backendService.sendEmailOtp(
-                                    email = targetEmail,
-                                    name = mess?.ownerName ?: "Manager",
-                                    purpose = "ADMIN_REGISTER",
-                                    messName = mess?.name
-                                )
-                                isSendingTestEmail = false
-                                testEmailResult = res.message
-                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("settings_send_test_email"),
+                        .heightIn(min = 66.dp)
+                        .clickable { showAdminMaintainSheet = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("settings_admin_maintain_card"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    SettingsIconBadge(icon = Icons.AutoMirrored.Filled.Send, tint = CyanGlow)
-                    Column(modifier = Modifier.weight(1f)) {
+                    SettingsIconBadge(icon = Icons.Default.AdminPanelSettings, tint = EmeraldGlowLight)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Send Test Verification Email",
+                            text = str("admin_maintain"),
                             color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
                         Text(
-                            text = testEmailResult ?: "Dispatch test OTP to ${mess?.ownerEmail ?: "admin email"}",
-                            color = if (testEmailResult != null) CyanGlowLight else TextSecondary,
+                            text = str("admin_maintain_sub"),
+                            color = TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (isSendingTestEmail) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = CyanGlow
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = TextSecondary
-                        )
-                    }
-                }
-
-                SettingsRowDivider()
-
-                // API Config Guide row
-                SettingsActionRow(
-                    icon = Icons.Default.Code,
-                    iconTint = PurpleGlow,
-                    title = "Backend Email Config Guide",
-                    subtitle = "Resend secret & SMTP App Password setup",
-                    testTag = "settings_email_guide_button",
-                    onClick = { showSetupGuideDialog = true }
-                )
-            }
-        }
-
-        // Section 3: Data, Backup & Logs
-        item {
-            SettingsSectionGroup(title = "DATA, BACKUP & AUDIT") {
-                // Create Recovery Snapshot
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .clickable {
-                            onCreateBackup { b ->
-                                Toast.makeText(context, "Snapshot #${b.id} saved!", Toast.LENGTH_SHORT).show()
-                            }
+                    Surface(
+                        shape = CircleShape,
+                        color = EmeraldGlow.copy(alpha = 0.2f),
+                        modifier = Modifier.defaultMinSize(minWidth = 26.dp, minHeight = 26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 7.dp)) {
+                            Text(
+                                text = elevatedRolesCount.toString(),
+                                color = EmeraldGlowLight,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
                         }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("settings_backup_now_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsIconBadge(icon = Icons.Default.Backup, tint = EmeraldGlow)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Create Recovery Snapshot",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = "Save immutable mess ledger & member state",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = EmeraldGlow.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "Backup",
-                            color = EmeraldGlowLight,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = TextSecondary
+                    )
                 }
-
-                SettingsRowDivider()
-
-                // Saved Backups History
-                SettingsActionRow(
-                    icon = Icons.Default.History,
-                    iconTint = CyanGlow,
-                    title = "Saved Backup Snapshots",
-                    subtitle = if (backups.isEmpty()) "No snapshots created yet" else "Latest: ${backups.first().id}",
-                    trailingBadge = backups.size.toString(),
-                    trailingBadgeColor = EmeraldGlow,
-                    testTag = "settings_backups_history_button",
-                    onClick = { showBackupsDialog = true }
-                )
-
-                SettingsRowDivider()
-
-                // System Audit Trail
-                SettingsActionRow(
-                    icon = Icons.AutoMirrored.Filled.FactCheck,
-                    iconTint = AmberGlow,
-                    title = "System Audit Logs",
-                    subtitle = "View approvals, edits, deletions & security events",
-                    trailingBadge = auditLogs.size.toString(),
-                    trailingBadgeColor = AmberGlow,
-                    testTag = "settings_audit_logs_button",
-                    onClick = { showAuditLogsDialog = true }
-                )
             }
         }
 
-        // Section 4: App Preferences
+        // Item 3: Logout Button (placed cleanly inside Settings)
         item {
-            SettingsSectionGroup(title = "PREFERENCES") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .clickable { langState.toggle() }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("settings_language_toggle"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsIconBadge(icon = Icons.Default.Language, tint = AmberGlow)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "App Language",
-                            color = TextPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = if (isBengali) "বাংলা সক্রিয় (ট্যাপ করে পরিবর্তন করুন)" else "English Active (Tap to switch)",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = CyanGlow.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = if (isBengali) "বাংলা" else "EN",
-                            color = CyanGlowLight,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                }
+            OutlinedButton(
+                onClick = onSignOut,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, RoseGlow.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = RoseGlow.copy(alpha = 0.1f),
+                    contentColor = RoseGlowLight
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("settings_logout_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(str("logout"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
     }
 
-    // Regenerate Secret Key Confirmation Dialog
     if (showRegenerateDialog) {
+        val keyRotatedMsg = str("secret_key_rotated")
         AlertDialog(
             onDismissRequest = { showRegenerateDialog = false },
-            title = { Text("Rotate Mess Secret Key?", color = AmberGlow, fontWeight = FontWeight.Bold) },
+            title = { Text(str("rotate_key_question"), color = AmberGlow, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "Generating a new key will invalidate the previous key for new member join requests. Share the updated key with invited members.",
+                    text = str("rotate_key_desc"),
                     color = TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -594,173 +544,444 @@ fun SettingsAndBackupTab(
             confirmButton = {
                 Button(
                     onClick = {
-                        onRegenerateKey()
                         showRegenerateDialog = false
-                        Toast.makeText(context, "New Mess Secret Key generated.", Toast.LENGTH_SHORT).show()
+                        onRegenerateKey(
+                            { topNotification.showSuccess(keyRotatedMsg) },
+                            { err -> topNotification.showError(err) }
+                        )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
                 ) {
-                    Text("Regenerate Key", fontWeight = FontWeight.Bold)
+                    Text(str("rotate"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRegenerateDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(str("cancel"), color = TextSecondary)
                 }
             },
             containerColor = Slate900
         )
     }
 
-    // Email API Setup Guide Dialog
-    if (showSetupGuideDialog) {
-        AlertDialog(
-            onDismissRequest = { showSetupGuideDialog = false },
-            title = { Text("Email Delivery Setup Guide", color = CyanGlowLight, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("1. Preferred: Sign up at resend.com and generate an API key.", color = TextPrimary, fontSize = 13.sp)
-                    Text("2. Configure RESEND_API_KEY in Cloud Functions Secrets:", color = TextPrimary, fontSize = 13.sp)
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Slate950,
-                        border = BorderStroke(1.dp, Slate700),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+    // Bottom Sheet for Admin Maintain: Assign Co-Admins, Cashiers, or Transfer Ownership
+    if (showAdminMaintainSheet) {
+        val roleUpdatedMsg = str("role_updated")
+        ModalBottomSheet(
+            onDismissRequest = { if (!isUpdatingRole) showAdminMaintainSheet = false },
+            containerColor = Slate900,
+            modifier = Modifier.testTag("admin_maintain_bottom_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ModalTopNotificationBanner(
+                    message = maintainModalError,
+                    type = TopNotificationType.ERROR,
+                    onDismiss = { maintainModalError = null }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "firebase functions:secrets:set RESEND_API_KEY",
-                            color = CyanGlowLight,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(10.dp)
+                            text = str("admin_maintain"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = str("co_admins_count"),
+                            color = TextSecondary,
+                            fontSize = 12.sp
                         )
                     }
-                    Text(
-                        text = "3. Alternative: Use Gmail SMTP with a 16-character App Password (myaccount.google.com/apppasswords).",
-                        color = TextSecondary,
-                        fontSize = 12.sp
+                    IconButton(
+                        onClick = { showAdminMaintainSheet = false },
+                        modifier = Modifier.testTag("admin_maintain_close_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                    }
+                }
+
+                if (activeMembers.size <= 1) {
+                    EmptyGlassState(
+                        message = str("no_other_active_members"),
+                        icon = Icons.Default.People
                     )
                 }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .testTag("admin_maintain_list"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(activeMembers, key = { it.uid }) { member ->
+                        val isOwner = !mess?.ownerUid.isNullOrBlank() && member.uid == mess?.ownerUid
+                        val isSelf = member.uid == currentUid
+                        GlassCard(
+                            borderColor = when {
+                                isOwner -> CyanGlow.copy(alpha = 0.5f)
+                                member.role == "ADMIN" -> EmeraldGlow.copy(alpha = 0.4f)
+                                member.role == "CASHIER" -> AmberGlow.copy(alpha = 0.4f)
+                                else -> Slate700
+                            },
+                            backgroundColor = Slate850,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = member.name,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = member.email.ifBlank { member.phone },
+                                            color = TextSecondary,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isOwner || member.role == "ADMIN") CyanGlow.copy(alpha = 0.18f)
+                                        else if (member.role == "CASHIER") AmberGlow.copy(alpha = 0.18f)
+                                        else Slate700
+                                    ) {
+                                        Text(
+                                            text = if (isOwner) str("primary_owner_tag") else langState.translateRole(member.role),
+                                            color = if (isOwner || member.role == "ADMIN") CyanGlowLight
+                                            else if (member.role == "CASHIER") AmberGlow
+                                            else TextSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                if (!isOwner && !isSelf) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        RoleSelectPill(
+                                            label = langState.translateRole("ADMIN"),
+                                            selected = member.role == "ADMIN",
+                                            accent = CyanGlowLight,
+                                            enabled = !isUpdatingRole,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("admin_maintain_role_${member.uid}_ADMIN"),
+                                            onClick = {
+                                                if (member.role != "ADMIN") {
+                                                    isUpdatingRole = true
+                                                    maintainModalError = null
+                                                    onAssignMemberRole(
+                                                        member.uid,
+                                                        "ADMIN",
+                                                        {
+                                                            isUpdatingRole = false
+                                                            topNotification.showSuccess(roleUpdatedMsg)
+                                                        },
+                                                        { err ->
+                                                            isUpdatingRole = false
+                                                            maintainModalError = err
+                                                            topNotification.showError(err)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        )
+                                        RoleSelectPill(
+                                            label = langState.translateRole("CASHIER"),
+                                            selected = member.role == "CASHIER",
+                                            accent = AmberGlow,
+                                            enabled = !isUpdatingRole,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("admin_maintain_role_${member.uid}_CASHIER"),
+                                            onClick = {
+                                                if (member.role != "CASHIER") {
+                                                    isUpdatingRole = true
+                                                    maintainModalError = null
+                                                    onAssignMemberRole(
+                                                        member.uid,
+                                                        "CASHIER",
+                                                        {
+                                                            isUpdatingRole = false
+                                                            topNotification.showSuccess(roleUpdatedMsg)
+                                                        },
+                                                        { err ->
+                                                            isUpdatingRole = false
+                                                            maintainModalError = err
+                                                            topNotification.showError(err)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        )
+                                        RoleSelectPill(
+                                            label = langState.translateRole("MEMBER"),
+                                            selected = member.role != "ADMIN" && member.role != "CASHIER",
+                                            accent = EmeraldGlowLight,
+                                            enabled = !isUpdatingRole,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("admin_maintain_role_${member.uid}_MEMBER"),
+                                            onClick = {
+                                                if (member.role != "MEMBER") {
+                                                    isUpdatingRole = true
+                                                    maintainModalError = null
+                                                    onAssignMemberRole(
+                                                        member.uid,
+                                                        "MEMBER",
+                                                        {
+                                                            isUpdatingRole = false
+                                                            topNotification.showSuccess(roleUpdatedMsg)
+                                                        },
+                                                        { err ->
+                                                            isUpdatingRole = false
+                                                            maintainModalError = err
+                                                            topNotification.showError(err)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    if (isPrimaryOwner) {
+                                        OutlinedButton(
+                                            onClick = { transferTarget = member },
+                                            enabled = !isUpdatingRole,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, PurpleGlowLight.copy(alpha = 0.6f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PurpleGlowLight),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 44.dp)
+                                                .testTag("admin_maintain_transfer_${member.uid}")
+                                        ) {
+                                            Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = str("make_primary_admin"),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation Dialog for Admin Ownership Transfer
+    transferTarget?.let { target ->
+        val transferredMsg = str("ownership_transferred")
+        AlertDialog(
+            onDismissRequest = { if (!isUpdatingRole) transferTarget = null },
+            containerColor = Slate900,
+            title = {
+                Text(str("transfer_ownership_title"), color = PurpleGlowLight, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    text = "${target.name} ${str("transfer_ownership_desc")}",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
             },
             confirmButton = {
                 Button(
-                    onClick = { showSetupGuideDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
+                    enabled = !isUpdatingRole,
+                    colors = ButtonDefaults.buttonColors(containerColor = PurpleGlow, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_transfer_ownership_button"),
+                    onClick = {
+                        isUpdatingRole = true
+                        onTransferOwnership(
+                            target.uid,
+                            {
+                                isUpdatingRole = false
+                                transferTarget = null
+                                showAdminMaintainSheet = false
+                                topNotification.showSuccess(transferredMsg)
+                            },
+                            { err ->
+                                isUpdatingRole = false
+                                maintainModalError = err
+                                topNotification.showError(err)
+                            }
+                        )
+                    }
                 ) {
-                    Text("Got It", fontWeight = FontWeight.Bold)
+                    Text(str("confirm"), fontWeight = FontWeight.Bold)
                 }
             },
-            containerColor = Slate900
+            dismissButton = {
+                TextButton(
+                    enabled = !isUpdatingRole,
+                    onClick = { transferTarget = null }
+                ) {
+                    Text(str("cancel"), color = TextSecondary)
+                }
+            }
         )
     }
+}
 
-    // Backup Snapshots Modal Dialog
-    if (showBackupsDialog) {
-        AlertDialog(
-            onDismissRequest = { showBackupsDialog = false },
-            title = { Text("Saved Backup Snapshots (${backups.size})", color = EmeraldGlowLight, fontWeight = FontWeight.Bold) },
-            text = {
-                if (backups.isEmpty()) {
-                    Text("No snapshots have been created yet. Use 'Create Recovery Snapshot' to save a checkpoint.", color = TextSecondary, fontSize = 13.sp)
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 340.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        backups.forEach { bk ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Slate850,
-                                border = BorderStroke(1.dp, Slate700),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text("Snapshot ${bk.id}", color = EmeraldGlowLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text(
-                                        "${bk.totalMembers} members • ${bk.totalMeals} meals • ৳${"%.2f".format(bk.totalExpenses)} expenses",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
+@Composable
+fun MemberSettingsTab(
+    mess: Mess?,
+    hasPendingLeaveRequest: Boolean = false,
+    onLeaveMess: (() -> Unit)? = null,
+    onSignOut: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .testTag("member_settings_screen"),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            SettingsSectionGroup(title = str("mess_info")) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SettingsIconBadge(icon = Icons.Default.HomeWork, tint = CyanGlowLight)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = mess?.name?.ifBlank { "SB-MessMate" } ?: "SB-MessMate",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        if (!mess?.address.isNullOrBlank()) {
+                            Text(
+                                text = mess!!.address,
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showBackupsDialog = false }) {
-                    Text("Close", color = CyanGlowLight, fontWeight = FontWeight.Bold)
-                }
-            },
-            containerColor = Slate900
-        )
-    }
+            }
+        }
 
-    // System Audit Logs Modal Dialog
-    if (showAuditLogsDialog) {
-        AlertDialog(
-            onDismissRequest = { showAuditLogsDialog = false },
-            title = { Text("System Audit Logs (${auditLogs.size})", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                if (auditLogs.isEmpty()) {
-                    Text("No audit entries recorded yet.", color = TextSecondary, fontSize = 13.sp)
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 380.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        auditLogs.take(30).forEach { log ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Slate850,
-                                border = BorderStroke(1.dp, Slate700),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "[${log.module}] ${log.action}",
-                                            color = CyanGlowLight,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                        val dateStr = SimpleDateFormat("HH:mm, dd MMM", Locale.getDefault()).format(Date(log.timestamp))
-                                        Text(text = dateStr, color = TextMuted, fontSize = 10.sp)
-                                    }
-                                    if (!log.newValues.isNullOrBlank()) {
-                                        Text(text = log.newValues, color = TextPrimary, fontSize = 12.sp)
-                                    }
-                                    if (!log.reason.isNullOrBlank()) {
-                                        Text(text = "Reason: ${log.reason}", color = AmberGlow, fontSize = 11.sp)
-                                    }
-                                    Text(text = "By ${log.actorName} (${log.actorRole})", color = TextSecondary, fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
+        if (onLeaveMess != null) {
+            item {
+                OutlinedButton(
+                    onClick = onLeaveMess,
+                    enabled = !hasPendingLeaveRequest,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasPendingLeaveRequest) Slate600 else AmberGlow.copy(alpha = 0.55f)
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (hasPendingLeaveRequest) Slate850 else AmberGlow.copy(alpha = 0.08f),
+                        contentColor = if (hasPendingLeaveRequest) AmberGlow else AmberGlow,
+                        disabledContainerColor = Slate850,
+                        disabledContentColor = AmberGlow.copy(alpha = 0.85f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("submit_leave_request_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (hasPendingLeaveRequest) str("leave_pending_badge") else str("leave_mess"),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAuditLogsDialog = false }) {
-                    Text("Close", color = CyanGlowLight, fontWeight = FontWeight.Bold)
-                }
-            },
-            containerColor = Slate900
-        )
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, RoseGlow.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = RoseGlow.copy(alpha = 0.1f),
+                    contentColor = RoseGlowLight
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("settings_logout_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(str("logout"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoleSelectPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accent.copy(alpha = 0.22f) else Slate900,
+        border = BorderStroke(1.dp, if (selected) accent else Slate700),
+        modifier = modifier.heightIn(min = 42.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
+            Text(
+                text = label,
+                color = if (selected) accent else TextSecondary,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -817,104 +1038,3 @@ private fun SettingsRowDivider() {
         modifier = Modifier.padding(start = 64.dp, end = 14.dp)
     )
 }
-
-@Composable
-private fun SettingsInfoRow(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    badgeText: String,
-    badgeColor: Color
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        SettingsIconBadge(icon = icon, tint = iconTint)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Text(text = subtitle, color = TextSecondary, fontSize = 12.sp)
-        }
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = badgeColor.copy(alpha = 0.18f),
-            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
-        ) {
-            Text(
-                text = badgeText,
-                color = badgeColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsActionRow(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    trailingBadge: String? = null,
-    trailingBadgeColor: Color = CyanGlow,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        SettingsIconBadge(icon = icon, tint = iconTint)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
-            Text(
-                text = subtitle,
-                color = TextSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (!trailingBadge.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 24.dp, minHeight = 24.dp)
-                    .clip(CircleShape)
-                    .background(trailingBadgeColor.copy(alpha = 0.2f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = trailingBadge,
-                    color = trailingBadgeColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = TextSecondary
-        )
-    }
-}
-

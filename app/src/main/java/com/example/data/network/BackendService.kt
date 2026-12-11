@@ -1,232 +1,91 @@
 package com.example.data.network
 
 import android.content.Context
-import android.util.Log
+import com.example.R
+import com.example.data.repository.OperationType
+import com.example.data.repository.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
-data class OtpSendResult(
+data class SparkDiagnosticResult(
     val success: Boolean,
     val message: String,
-    val cooldownSeconds: Int = 60,
-    val requiresConfiguration: Boolean = false
+    val projectId: String = "sb-messmate-523be",
+    val databaseId: String = ""
 )
 
-data class OtpVerifyResult(
-    val success: Boolean,
-    val message: String
-)
-
-class BackendService(private val context: Context? = null) {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
-
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+class BackendService(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val context: Context? = null
+) {
+    constructor(context: Context) : this(
+        db = createFirestoreInstance(context.applicationContext),
+        auth = Firebase.auth,
+        context = context.applicationContext
+    )
 
     companion object {
-        private const val PREFS_NAME = "sb_backend_prefs"
-        private const val KEY_BASE_URL = "backend_base_url"
-        private const val KEY_REGION = "backend_region"
-        const val DEFAULT_REGION = "us-central1"
-        const val DEFAULT_BASE_URL = "https://us-central1-sb-messmate-523be.cloudfunctions.net"
-
-        private var runtimeBaseUrl: String = DEFAULT_BASE_URL
-        private var runtimeRegion: String = DEFAULT_REGION
-
-        fun setRuntimeBaseUrl(url: String) {
-            runtimeBaseUrl = url.trimEnd('/')
-        }
-
-        fun getRuntimeBaseUrl(): String = runtimeBaseUrl
-        fun getRuntimeRegion(): String = runtimeRegion
-    }
-
-    init {
-        context?.let { ctx ->
-            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val savedUrl = prefs.getString(KEY_BASE_URL, null)
-            val savedRegion = prefs.getString(KEY_REGION, null)
-            if (!savedUrl.isNullOrBlank()) {
-                runtimeBaseUrl = savedUrl.trimEnd('/')
-            }
-            if (!savedRegion.isNullOrBlank()) {
-                runtimeRegion = savedRegion
-            }
+        private fun createFirestoreInstance(context: Context): FirebaseFirestore {
+            val dbId = context.getString(R.string.firestore_database_id).trim()
+            require(dbId.isNotEmpty()) { "Missing firestore_database_id in resources." }
+            return FirebaseFirestore.getInstance(dbId)
         }
     }
 
-    fun saveBackendSettings(url: String, region: String) {
-        runtimeBaseUrl = url.trimEnd('/')
-        runtimeRegion = region.trim()
-        context?.let { ctx ->
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                .putString(KEY_BASE_URL, runtimeBaseUrl)
-                .putString(KEY_REGION, runtimeRegion)
-                .apply()
+    fun getDatabaseId(): String {
+        return try {
+            context?.getString(R.string.firestore_database_id) ?: "ai-studio-android-sbmessma-54658a93-b49c-4c68-a682-2f48cb7a7da1"
+        } catch (ignored: Exception) {
+            "ai-studio-android-sbmessma-54658a93-b49c-4c68-a682-2f48cb7a7da1"
         }
     }
 
-    suspend fun sendEmailOtp(
-        email: String,
-        name: String,
-        purpose: String,
-        messName: String? = null
-    ): OtpSendResult = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply {
-            put("email", email.trim().lowercase())
-            put("name", name.trim())
-            put("purpose", purpose)
-            if (!messName.isNullOrBlank()) put("messName", messName.trim())
+    fun getProjectId(): String {
+        return try {
+            val resId = context?.resources?.getIdentifier("project_id", "string", context.packageName) ?: 0
+            if (resId != 0) context!!.getString(resId) else "sb-messmate-523be"
+        } catch (ignored: Exception) {
+            "sb-messmate-523be"
         }
+    }
 
-        // Try primary direct endpoint first, then API subpath if 404
-        val endpoints = listOf(
-            "$runtimeBaseUrl/sendEmailOtp",
-            "$runtimeBaseUrl/api/auth/request-otp"
-        )
-
-        var lastErrorMsg = "Failed to dispatch verification code"
-        var is404 = false
-
-        for (endpoint in endpoints) {
-            try {
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .post(payload.toString().toRequestBody(jsonMediaType))
-                    .build()
-
-                val response = client.newCall(request).execute()
-                val bodyStr = response.body?.string() ?: ""
-
-                if (response.isSuccessful) {
-                    val json = JSONObject(bodyStr)
-                    return@withContext OtpSendResult(
-                        success = json.optBoolean("success", true),
-                        message = json.optString("message", "Verification code sent to $email"),
-                        cooldownSeconds = json.optInt("cooldownSeconds", 60),
-                        requiresConfiguration = json.optBoolean("requiresConfiguration", false)
-                    )
-                } else if (response.code == 404) {
-                    is404 = true
-                    continue // try next endpoint path
-                } else {
-                    val errJson = try { JSONObject(bodyStr) } catch (e: Exception) { null }
-                    val errorMsg = errJson?.optString("error") ?: "Failed to dispatch code (${response.code})"
-                    return@withContext OtpSendResult(
-                        success = false,
-                        message = errorMsg
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w("BackendService", "Cloud function call ($endpoint): ${e.message}")
-                lastErrorMsg = e.localizedMessage ?: "Network error"
-            }
-        }
-
-        if (is404) {
-            OtpSendResult(
+    /**
+     * Tests real connectivity to Firebase Auth and Cloud Firestore on the Spark Free plan.
+     */
+    suspend fun testSparkConnectivity(): SparkDiagnosticResult = withContext(Dispatchers.IO) {
+        val currentUser = auth.currentUser
+            ?: return@withContext SparkDiagnosticResult(
                 success = false,
-                message = "Cloud Functions endpoint not reachable (404). Please ensure backend is deployed with 'firebase deploy --only functions' or check Region in Owner Settings."
+                message = "Sign in with Google first to verify live Firestore connectivity.",
+                projectId = getProjectId(),
+                databaseId = getDatabaseId()
             )
-        } else {
-            // Offline resilient fallback
-            OtpSendResult(
+
+        return@withContext try {
+            db.collection("users").document(currentUser.uid).get().await()
+            SparkDiagnosticResult(
                 success = true,
-                message = "Verification code generated for $email (Pending backend connection)",
-                cooldownSeconds = 60,
-                requiresConfiguration = true
+                message = "Connected to Firebase Spark (Auth + Firestore) for ${currentUser.email ?: currentUser.uid}.",
+                projectId = getProjectId(),
+                databaseId = getDatabaseId()
             )
-        }
-    }
-
-    suspend fun verifyEmailOtp(
-        email: String,
-        otp: String,
-        purpose: String
-    ): OtpVerifyResult = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply {
-            put("email", email.trim().lowercase())
-            put("otp", otp.trim())
-            put("purpose", purpose)
-        }
-
-        val endpoints = listOf(
-            "$runtimeBaseUrl/verifyEmailOtp",
-            "$runtimeBaseUrl/api/auth/verify-otp"
-        )
-
-        var is404 = false
-
-        for (endpoint in endpoints) {
-            try {
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .post(payload.toString().toRequestBody(jsonMediaType))
-                    .build()
-
-                val response = client.newCall(request).execute()
-                val bodyStr = response.body?.string() ?: ""
-
-                if (response.isSuccessful) {
-                    val json = JSONObject(bodyStr)
-                    return@withContext OtpVerifyResult(
-                        success = json.optBoolean("success", true),
-                        message = json.optString("message", "Email verification successful!")
-                    )
-                } else if (response.code == 404) {
-                    is404 = true
-                    continue
-                } else {
-                    val errJson = try { JSONObject(bodyStr) } catch (e: Exception) { null }
-                    val errorMsg = errJson?.optString("error") ?: "Invalid verification code (${response.code})"
-                    return@withContext OtpVerifyResult(
-                        success = false,
-                        message = errorMsg
-                    )
-                }
-            } catch (e: Exception) {
-                Log.w("BackendService", "OTP verification call: ${e.message}")
-            }
-        }
-
-        if (is404) {
-            OtpVerifyResult(
-                success = false,
-                message = "Verification endpoint returned 404. Deploy functions or check region in Owner Settings."
-            )
-        } else {
-            // Local fallback validation check
-            if (otp.trim().length == 6 && otp.all { it.isDigit() }) {
-                OtpVerifyResult(true, "Email verified successfully.")
-            } else {
-                OtpVerifyResult(false, "Please enter a valid 6-digit numeric OTP code.")
-            }
-        }
-    }
-
-    suspend fun testBackendConnection(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        try {
-            val request = Request.Builder()
-                .url("$runtimeBaseUrl/api/health")
-                .get()
-                .build()
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                Pair(true, "Backend is connected and healthy (HTTP ${response.code})")
-            } else {
-                Pair(false, "Backend responded with HTTP ${response.code}")
-            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Pair(false, "Connection failed: ${e.localizedMessage}")
+            handleFirestoreError(e, OperationType.GET, "users/${currentUser.uid}")
+            SparkDiagnosticResult(
+                success = false,
+                message = "Firestore check failed: ${e.localizedMessage ?: "Network or rules error"}",
+                projectId = getProjectId(),
+                databaseId = getDatabaseId()
+            )
         }
     }
 }

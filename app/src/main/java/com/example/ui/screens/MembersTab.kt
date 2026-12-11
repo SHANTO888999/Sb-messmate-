@@ -6,8 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -16,17 +18,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.data.model.MessMember
 import com.example.ui.components.EmptyGlassState
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalTopNotification
+import com.example.ui.components.ModalTopNotificationBanner
+import com.example.ui.components.TopNotificationType
 import com.example.ui.theme.*
+import com.example.util.LocalLanguage
+import com.example.util.PhotoStorageHelper
+import com.example.util.str
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class MembersSection {
     ACTIVE,
@@ -38,17 +54,21 @@ enum class MembersSection {
 fun MembersTab(
     members: List<MessMember>,
     memberLimit: Int,
-    onApprove: (memberUid: String) -> Unit,
-    onReject: (memberUid: String, reason: String) -> Unit,
-    onSuspend: (memberUid: String, reason: String) -> Unit,
-    onReactivate: (memberUid: String) -> Unit,
-    onRemove: (memberUid: String, reason: String) -> Unit,
+    onApprove: (memberUid: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onReject: (memberUid: String, reason: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onSuspend: (memberUid: String, reason: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onReactivate: (memberUid: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onRemove: (memberUid: String, reason: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     isAdmin: Boolean = true,
     initialSection: MembersSection = MembersSection.ACTIVE
 ) {
+    val langState = LocalLanguage.current
+    val topNotification = LocalTopNotification.current
+    val memberUpdatedMsg = str("member_updated")
     var selectedSection by remember(initialSection) { mutableStateOf(initialSection) }
     var rejectTarget by remember { mutableStateOf<MessMember?>(null) }
     var suspendTarget by remember { mutableStateOf<MessMember?>(null) }
+    var detailTarget by remember { mutableStateOf<MessMember?>(null) }
     var actionReason by remember { mutableStateOf("") }
 
     val activeMembers = members.filter { it.status == "ACTIVE" }
@@ -58,32 +78,40 @@ fun MembersTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header & Capacity Bar
-        GlassCard(
-            borderColor = CyanGlow.copy(alpha = 0.35f),
-            backgroundColor = Slate850,
-            modifier = Modifier.fillMaxWidth()
+        // Slim, compact Capacity Bar
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Slate850,
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("mess_capacity_card")
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Mess Capacity",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = str("mess_capacity"),
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        fontSize = 13.sp
                     )
                     Text(
-                        text = "${activeMembers.size} / $memberLimit Slots",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "${activeMembers.size} / $memberLimit ${str("slots")}",
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = CyanGlowLight
+                        color = CyanGlowLight,
+                        fontSize = 12.sp
                     )
                 }
 
@@ -92,8 +120,8 @@ fun MembersTab(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
                     color = if (progress >= 0.9f) RoseGlow else CyanGlow,
                     trackColor = Slate700
                 )
@@ -115,7 +143,7 @@ fun MembersTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     MembersTabOptionPill(
-                        label = "Active",
+                        label = str("active"),
                         count = activeMembers.size,
                         selected = selectedSection == MembersSection.ACTIVE,
                         accentColor = CyanGlow,
@@ -124,7 +152,7 @@ fun MembersTab(
                         onClick = { selectedSection = MembersSection.ACTIVE }
                     )
                     MembersTabOptionPill(
-                        label = "Requests",
+                        label = str("requests"),
                         count = pendingMembers.size,
                         selected = selectedSection == MembersSection.REQUESTS,
                         accentColor = AmberGlow,
@@ -134,7 +162,7 @@ fun MembersTab(
                         onClick = { selectedSection = MembersSection.REQUESTS }
                     )
                     MembersTabOptionPill(
-                        label = "Suspended",
+                        label = str("suspended"),
                         count = suspendedMembers.size,
                         selected = selectedSection == MembersSection.SUSPENDED,
                         accentColor = RoseGlow,
@@ -147,7 +175,9 @@ fun MembersTab(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("members_lazy_list"),
             contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -161,13 +191,13 @@ fun MembersTab(
                         ) {
                             Column {
                                 Text(
-                                    text = "Member Join Requests",
+                                    text = str("join_requests"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = if (pendingMembers.isEmpty()) "All requests reviewed" else "${pendingMembers.size} applicant(s) awaiting approval",
+                                    text = if (pendingMembers.isEmpty()) str("none_pending") else "${pendingMembers.size}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (pendingMembers.isEmpty()) TextSecondary else AmberGlow
                                 )
@@ -178,7 +208,7 @@ fun MembersTab(
                     if (pendingMembers.isEmpty()) {
                         item {
                             EmptyGlassState(
-                                message = "No pending member join requests right now. New requests will appear here.",
+                                message = str("no_pending_requests"),
                                 icon = Icons.Default.PersonAdd
                             )
                         }
@@ -187,7 +217,10 @@ fun MembersTab(
                             GlassCard(
                                 borderColor = AmberGlow.copy(alpha = 0.55f),
                                 backgroundColor = Slate900.copy(alpha = 0.92f),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { detailTarget = pending }
+                                    .testTag("member_card_${pending.uid}")
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(
@@ -222,7 +255,7 @@ fun MembersTab(
                                             color = AmberGlow.copy(alpha = 0.2f)
                                         ) {
                                             Text(
-                                                text = "Pending",
+                                                text = langState.translateStatus("PENDING"),
                                                 color = AmberGlow,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -248,7 +281,7 @@ fun MembersTab(
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
-                                                text = "Address: ${pending.address}",
+                                                text = "${str("address")}: ${pending.address}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = TextSecondary
                                             )
@@ -260,7 +293,13 @@ fun MembersTab(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Button(
-                                            onClick = { onApprove(pending.uid) },
+                                            onClick = {
+                                                onApprove(
+                                                    pending.uid,
+                                                    { topNotification.showSuccess(memberUpdatedMsg) },
+                                                    { err -> topNotification.showError(err) }
+                                                )
+                                            },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .heightIn(min = 48.dp)
@@ -273,7 +312,7 @@ fun MembersTab(
                                         ) {
                                             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Approve", fontWeight = FontWeight.Bold)
+                                            Text(str("approve"), fontWeight = FontWeight.Bold)
                                         }
 
                                         OutlinedButton(
@@ -288,7 +327,7 @@ fun MembersTab(
                                         ) {
                                             Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Reject", fontWeight = FontWeight.Bold)
+                                            Text(str("reject"), fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -300,7 +339,7 @@ fun MembersTab(
                 MembersSection.ACTIVE -> {
                     item {
                         Text(
-                            text = "Active Mess Members (${activeMembers.size})",
+                            text = "${str("active")} (${activeMembers.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
@@ -309,14 +348,17 @@ fun MembersTab(
 
                     if (activeMembers.isEmpty()) {
                         item {
-                            EmptyGlassState(message = "No active members in mess yet.", icon = Icons.Default.People)
+                            EmptyGlassState(message = str("no_active_members"), icon = Icons.Default.People)
                         }
                     } else {
                         items(activeMembers, key = { it.uid }) { member ->
                             GlassCard(
                                 borderColor = Slate700,
                                 backgroundColor = Slate850,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { detailTarget = member }
+                                    .testTag("member_card_${member.uid}")
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -340,15 +382,24 @@ fun MembersTab(
                                                 fontWeight = FontWeight.Bold,
                                                 color = TextPrimary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = if (member.role == "ADMIN") CyanGlow.copy(alpha = 0.2f) else Slate700
+                                                color = when (member.role) {
+                                                    "ADMIN" -> CyanGlow.copy(alpha = 0.2f)
+                                                    "CASHIER" -> AmberGlow.copy(alpha = 0.2f)
+                                                    else -> Slate700
+                                                }
                                             ) {
                                                 Text(
-                                                    text = member.role,
-                                                    color = if (member.role == "ADMIN") CyanGlowLight else TextSecondary,
+                                                    text = langState.translateRole(member.role),
+                                                    color = when (member.role) {
+                                                        "ADMIN" -> CyanGlowLight
+                                                        "CASHIER" -> AmberGlow
+                                                        else -> TextSecondary
+                                                    },
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -376,7 +427,7 @@ fun MembersTab(
                                         IconButton(onClick = { suspendTarget = member }) {
                                             Icon(
                                                 Icons.Default.Block,
-                                                contentDescription = "Suspend",
+                                                contentDescription = str("suspend"),
                                                 tint = AmberGlow,
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -391,7 +442,7 @@ fun MembersTab(
                 MembersSection.SUSPENDED -> {
                     item {
                         Text(
-                            text = "Suspended Accounts (${suspendedMembers.size})",
+                            text = "${str("suspended_accounts")} (${suspendedMembers.size})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = RoseGlow
@@ -401,7 +452,7 @@ fun MembersTab(
                     if (suspendedMembers.isEmpty()) {
                         item {
                             EmptyGlassState(
-                                message = "No suspended member accounts.",
+                                message = str("no_suspended_accounts"),
                                 icon = Icons.Default.VerifiedUser
                             )
                         }
@@ -410,7 +461,10 @@ fun MembersTab(
                             GlassCard(
                                 borderColor = RoseGlow.copy(alpha = 0.4f),
                                 backgroundColor = Slate850,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { detailTarget = suspended }
+                                    .testTag("member_card_${suspended.uid}")
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -424,16 +478,26 @@ fun MembersTab(
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(suspended.name, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                        Text("Reason: ${suspended.rejectionReason ?: "Account restricted"}", color = RoseGlow, fontSize = 12.sp)
+                                        Text(
+                                            suspended.rejectionReason ?: langState.translateStatus("SUSPENDED"),
+                                            color = RoseGlow,
+                                            fontSize = 12.sp
+                                        )
                                     }
                                     if (isAdmin) {
                                         Button(
-                                            onClick = { onReactivate(suspended.uid) },
+                                            onClick = {
+                                                onReactivate(
+                                                    suspended.uid,
+                                                    { topNotification.showSuccess(memberUpdatedMsg) },
+                                                    { err -> topNotification.showError(err) }
+                                                )
+                                            },
                                             colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black),
                                             shape = RoundedCornerShape(8.dp),
                                             modifier = Modifier.heightIn(min = 44.dp)
                                         ) {
-                                            Text("Reactivate", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Text(str("reactivate"), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                         }
                                     }
                                 }
@@ -445,24 +509,31 @@ fun MembersTab(
         }
     }
 
+    // Member Full Profile Details & Photo Download Dialog
+    detailTarget?.let { target ->
+        MemberDetailDialog(
+            member = target,
+            onDismiss = { detailTarget = null }
+        )
+    }
+
     // Rejection Dialog with Mandatory Reason
     if (rejectTarget != null) {
         val target = rejectTarget!!
         AlertDialog(
             onDismissRequest = { rejectTarget = null },
-            title = { Text("Reject Join Request", color = RoseGlow, fontWeight = FontWeight.Bold) },
+            title = { Text(str("reject"), color = RoseGlow, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Please enter the reason for rejecting ${target.name}'s join request. This will be visible on their status screen.",
+                        text = target.name,
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
                     OutlinedTextField(
                         value = actionReason,
                         onValueChange = { actionReason = it },
-                        label = { Text("Rejection Reason") },
-                        placeholder = { Text("e.g. Mess slots are fully booked") },
+                        label = { Text(str("deletion_reason")) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -471,7 +542,12 @@ fun MembersTab(
                 Button(
                     onClick = {
                         if (actionReason.isNotBlank()) {
-                            onReject(target.uid, actionReason)
+                            onReject(
+                                target.uid,
+                                actionReason,
+                                { topNotification.showSuccess(memberUpdatedMsg) },
+                                { err -> topNotification.showError(err) }
+                            )
                             rejectTarget = null
                             actionReason = ""
                         }
@@ -479,12 +555,12 @@ fun MembersTab(
                     enabled = actionReason.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(containerColor = RoseGlow, contentColor = Color.White)
                 ) {
-                    Text("Confirm Rejection", fontWeight = FontWeight.Bold)
+                    Text(str("confirm"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { rejectTarget = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(str("cancel"), color = TextSecondary)
                 }
             },
             containerColor = Slate900
@@ -496,18 +572,18 @@ fun MembersTab(
         val target = suspendTarget!!
         AlertDialog(
             onDismissRequest = { suspendTarget = null },
-            title = { Text("Suspend Member", color = AmberGlow, fontWeight = FontWeight.Bold) },
+            title = { Text(str("suspend"), color = AmberGlow, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Suspend access for ${target.name} until clearance.",
+                        text = target.name,
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
                     OutlinedTextField(
                         value = actionReason,
                         onValueChange = { actionReason = it },
-                        label = { Text("Suspension Reason") },
+                        label = { Text(str("deletion_reason")) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -516,23 +592,376 @@ fun MembersTab(
                 Button(
                     onClick = {
                         if (actionReason.isNotBlank()) {
-                            onSuspend(target.uid, actionReason)
+                            onSuspend(
+                                target.uid,
+                                actionReason,
+                                { topNotification.showSuccess(memberUpdatedMsg) },
+                                { err -> topNotification.showError(err) }
+                            )
                             suspendTarget = null
                             actionReason = ""
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = Color.Black)
                 ) {
-                    Text("Suspend", fontWeight = FontWeight.Bold)
+                    Text(str("suspend"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { suspendTarget = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(str("cancel"), color = TextSecondary)
                 }
             },
             containerColor = Slate900
         )
+    }
+}
+
+@Composable
+fun MemberDetailDialog(
+    member: MessMember,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val langState = LocalLanguage.current
+    val coroutineScope = rememberCoroutineScope()
+    var isDownloading by remember(member.uid) { mutableStateOf(false) }
+    var showPhotoLightbox by remember(member.uid) { mutableStateOf(false) }
+    var dialogNotice by remember(member.uid) { mutableStateOf<Pair<String, TopNotificationType>?>(null) }
+
+    LaunchedEffect(dialogNotice) {
+        if (dialogNotice != null) {
+            delay(3200L)
+            dialogNotice = null
+        }
+    }
+
+    val initials = remember(member.name) {
+        member.name.trim()
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "MB" }
+    }
+
+    val joinedDate = remember(member.joiningDate) {
+        if (member.joiningDate > 0L) {
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(member.joiningDate))
+        } else "-"
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Slate900,
+            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("member_detail_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ModalTopNotificationBanner(
+                    message = dialogNotice?.first,
+                    type = dialogNotice?.second ?: TopNotificationType.INFO,
+                    onDismiss = { dialogNotice = null }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = str("member_details"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = CyanGlowLight
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("member_detail_close_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                    }
+                }
+
+                // Large Avatar Photo (tap to view full size)
+                Box(
+                    modifier = Modifier
+                        .size(104.dp)
+                        .clip(CircleShape)
+                        .background(CyanGlow.copy(alpha = 0.25f))
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(Slate850)
+                        .clickable(enabled = !member.photoUrl.isNullOrBlank()) {
+                            showPhotoLightbox = true
+                        }
+                        .testTag("member_detail_avatar_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!member.photoUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = PhotoStorageHelper.resolveImageModel(member.photoUrl),
+                            contentDescription = "${member.name} ${str("profile_photo")}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            color = CyanGlowLight,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 32.sp
+                        )
+                    }
+                }
+
+                Text(
+                    text = member.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextPrimary
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = CyanGlow.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = langState.translateRole(member.role),
+                            color = CyanGlowLight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = when (member.status) {
+                            "ACTIVE" -> EmeraldGlow.copy(alpha = 0.16f)
+                            "PENDING" -> AmberGlow.copy(alpha = 0.16f)
+                            else -> RoseGlow.copy(alpha = 0.16f)
+                        }
+                    ) {
+                        Text(
+                            text = langState.translateStatus(member.status),
+                            color = when (member.status) {
+                                "ACTIVE" -> EmeraldGlowLight
+                                "PENDING" -> AmberGlow
+                                else -> RoseGlow
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Download Photo Button
+                val photoSavedMsg = str("photo_saved")
+                val noPhotoMsg = str("no_photo_available")
+                Button(
+                    onClick = {
+                        if (member.photoUrl.isNullOrBlank()) {
+                            dialogNotice = noPhotoMsg to TopNotificationType.WARNING
+                        } else if (!isDownloading) {
+                            isDownloading = true
+                            coroutineScope.launch {
+                                val res = PhotoStorageHelper.downloadMemberPhotoToDownloads(
+                                    context = context,
+                                    photoUrl = member.photoUrl,
+                                    memberName = member.name
+                                )
+                                isDownloading = false
+                                res.onSuccess {
+                                    dialogNotice = photoSavedMsg to TopNotificationType.SUCCESS
+                                }.onFailure { err ->
+                                    dialogNotice = (err.localizedMessage ?: noPhotoMsg) to TopNotificationType.ERROR
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isDownloading,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (!member.photoUrl.isNullOrBlank()) CyanGlow else Slate800,
+                        contentColor = if (!member.photoUrl.isNullOrBlank()) Color.Black else TextSecondary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("member_detail_download_photo_button")
+                ) {
+                    if (isDownloading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(str("downloading"), fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (member.photoUrl.isNullOrBlank()) noPhotoMsg else str("download_photo"),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                // Details Info Card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Slate850,
+                    border = BorderStroke(1.dp, Slate700),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MemberDetailInfoRow(Icons.Default.Phone, str("phone"), member.phone.ifBlank { "-" })
+                        MemberDetailInfoRow(Icons.Default.Email, str("email"), member.email.ifBlank { "-" })
+                        MemberDetailInfoRow(Icons.Default.Home, str("address"), member.address.ifBlank { "-" })
+                        MemberDetailInfoRow(
+                            Icons.Default.Badge,
+                            member.idDocType.ifBlank { str("id_doc_type_label") },
+                            member.idDocNumber.ifBlank { "-" }
+                        )
+                        MemberDetailInfoRow(Icons.Default.CalendarMonth, str("joined_on"), joinedDate)
+                        if (!member.rejectionReason.isNullOrBlank()) {
+                            MemberDetailInfoRow(Icons.Default.Info, str("deletion_reason"), member.rejectionReason)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPhotoLightbox && !member.photoUrl.isNullOrBlank()) {
+        val photoSavedMsg = str("photo_saved")
+        val noPhotoMsg = str("no_photo_available")
+        Dialog(onDismissRequest = { showPhotoLightbox = false }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Slate950,
+                border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("member_photo_lightbox")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ModalTopNotificationBanner(
+                        message = dialogNotice?.first,
+                        type = dialogNotice?.second ?: TopNotificationType.INFO,
+                        onDismiss = { dialogNotice = null }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = member.name,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { showPhotoLightbox = false },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                        }
+                    }
+
+                    AsyncImage(
+                        model = PhotoStorageHelper.resolveImageModel(member.photoUrl),
+                        contentDescription = "${member.name} ${str("profile_photo")}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 320.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Slate900)
+                    )
+
+                    Button(
+                        onClick = {
+                            if (!isDownloading) {
+                                isDownloading = true
+                                coroutineScope.launch {
+                                    val res = PhotoStorageHelper.downloadMemberPhotoToDownloads(
+                                        context = context,
+                                        photoUrl = member.photoUrl,
+                                        memberName = member.name
+                                    )
+                                    isDownloading = false
+                                    res.onSuccess {
+                                        dialogNotice = photoSavedMsg to TopNotificationType.SUCCESS
+                                    }.onFailure { err ->
+                                        dialogNotice = (err.localizedMessage ?: noPhotoMsg) to TopNotificationType.ERROR
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isDownloading,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("member_lightbox_download_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(str("download_photo"), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberDetailInfoRow(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = CyanGlowLight, modifier = Modifier.size(17.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text(text = value, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
     }
 }
 
@@ -624,7 +1053,7 @@ private fun MemberAvatarBadge(
     ) {
         if (!photoUrl.isNullOrBlank()) {
             AsyncImage(
-                model = photoUrl,
+                model = PhotoStorageHelper.resolveImageModel(photoUrl),
                 contentDescription = "$name photo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -641,4 +1070,3 @@ private fun MemberAvatarBadge(
         }
     }
 }
-

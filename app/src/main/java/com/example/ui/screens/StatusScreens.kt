@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.GlassCard
 import com.example.ui.theme.*
+import com.example.util.str
 
 @Composable
 fun PendingApprovalScreen(
@@ -30,11 +31,11 @@ fun PendingApprovalScreen(
     BaseStatusScreen(
         icon = Icons.Default.HourglassTop,
         iconColor = AmberGlow,
-        title = "Join Request Pending",
-        description = "Your membership request and identification documents have been securely submitted. The Mess Admin has been notified and is currently reviewing your profile.",
-        buttonText = "Refresh Status",
+        title = str("approval_pending"),
+        description = str("waiting_admin_approval"),
+        buttonText = str("refresh_status"),
         onPrimaryClick = onCheckStatus,
-        secondaryButtonText = "Back to Home",
+        secondaryButtonText = str("back"),
         onSecondaryClick = onBackToLanding,
         testTag = "pending_approval_screen"
     )
@@ -48,9 +49,9 @@ fun RejectionStatusScreen(
     BaseStatusScreen(
         icon = Icons.Default.Cancel,
         iconColor = RoseGlow,
-        title = "Request Not Approved",
-        description = "Your request to join this Mess was not accepted by the administrator.\n\nReason: ${reason ?: "Capacity full or verification mismatch."}",
-        buttonText = "Try Another Mess",
+        title = str("request_declined"),
+        description = reason ?: str("request_declined"),
+        buttonText = str("back"),
         onPrimaryClick = onBackToLanding,
         secondaryButtonText = null,
         onSecondaryClick = null,
@@ -66,9 +67,9 @@ fun SuspendedStatusScreen(
     BaseStatusScreen(
         icon = Icons.Default.Block,
         iconColor = RoseGlow,
-        title = "Account Suspended",
-        description = "Your access to this Mess has been temporarily restricted by the Manager.\n\nReason: ${reason ?: "Administrative review or unpaid settlement."}",
-        buttonText = "Back to Home",
+        title = str("account_suspended"),
+        description = reason ?: str("account_suspended"),
+        buttonText = str("back"),
         onPrimaryClick = onBackToLanding,
         secondaryButtonText = null,
         onSecondaryClick = null,
@@ -154,6 +155,95 @@ private fun BaseStatusScreen(
                 if (secondaryButtonText != null && onSecondaryClick != null) {
                     TextButton(onClick = onSecondaryClick) {
                         Text(secondaryButtonText, color = TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SessionRestoringScreen(
+    email: String?,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onContinueToLanding: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Slate950, Slate900, Slate950)))
+            .padding(24.dp)
+            .testTag("session_restoring_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            borderColor = CyanGlow.copy(alpha = 0.45f),
+            backgroundColor = Slate850
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (errorMessage.isNullOrBlank()) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(48.dp),
+                        color = CyanGlow,
+                        strokeWidth = 3.5.dp
+                    )
+                    Text(
+                        text = str("loading"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    if (!email.isNullOrBlank()) {
+                        Text(
+                            text = email,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = AmberGlow,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text(
+                        text = str("connection_failed"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("session_restore_retry_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
+                    ) {
+                        Text(str("retry"), fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = onContinueToLanding,
+                        modifier = Modifier.testTag("session_restore_landing_button")
+                    ) {
+                        Text(str("home"), color = TextSecondary)
                     }
                 }
             }

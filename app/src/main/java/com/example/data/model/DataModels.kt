@@ -1,5 +1,8 @@
 package com.example.data.model
 
+import com.google.firebase.firestore.IgnoreExtraProperties
+
+@IgnoreExtraProperties
 data class UserProfile(
     val uid: String = "",
     val fullName: String = "",
@@ -10,12 +13,13 @@ data class UserProfile(
     val idDocNumber: String = "",
     val photoUrl: String? = null,
     val currentMessId: String? = null,
-    val role: String = "MEMBER", // "ADMIN", "MEMBER", "MEAL_MANAGER", "MARKET_MANAGER", "ACCOUNTANT"
-    val status: String = "ACTIVE", // "ACTIVE", "PENDING", "REJECTED", "SUSPENDED"
+    val role: String = "MEMBER", // "ADMIN", "CASHIER", "MEMBER", "MEAL_MANAGER", "MARKET_MANAGER", "ACCOUNTANT"
+    val status: String = "ACTIVE", // "ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"
     val rejectionReason: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
+@IgnoreExtraProperties
 data class Mess(
     val id: String = "",
     val name: String = "",
@@ -30,9 +34,29 @@ data class Mess(
     val status: String = "ACTIVE", // "ACTIVE", "INACTIVE", "SUSPENDED", "CLOSED"
     val openingFundBalance: Double = 0.0,
     val monthStartDay: Int = 1,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val memberUids: List<String> = emptyList(),
+    val adminUids: List<String> = emptyList(),
+    val mealCountPerDay: Int = 3,
+    val enabledMealSlots: List<String> = listOf("BREAKFAST", "LUNCH", "DINNER"),
+    val customMealName: String = "",
+    val cycleStartDate: String = "",
+    val cycleEndDate: String = "",
+    val allowMemberSelfMeal: Boolean = true
 )
 
+@IgnoreExtraProperties
+data class MessInvite(
+    val messId: String = "",
+    val messName: String = "",
+    val ownerUid: String = "",
+    val ownerEmail: String? = null,
+    val secretKey: String = "",
+    val secretKeyEnabled: Boolean = true,
+    val memberLimit: Int = 20
+)
+
+@IgnoreExtraProperties
 data class MessMember(
     val uid: String = "",
     val messId: String = "",
@@ -46,9 +70,20 @@ data class MessMember(
     val role: String = "MEMBER",
     val status: String = "ACTIVE", // "ACTIVE", "PENDING", "REJECTED", "SUSPENDED", "LEFT"
     val joiningDate: Long = System.currentTimeMillis(),
-    val rejectionReason: String? = null
+    val leftAt: Long? = null,
+    val rejectionReason: String? = null,
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )
 
+enum class MealSlot(val label: String) {
+    BREAKFAST("Breakfast"),
+    LUNCH("Lunch"),
+    DINNER("Dinner"),
+    CUSTOM("Extra Meal")
+}
+
+@IgnoreExtraProperties
 data class MealEntry(
     val id: String = "",
     val messId: String = "",
@@ -62,9 +97,12 @@ data class MealEntry(
     val totalMeals: Double = 0.0,
     val updatedBy: String = "",
     val editReason: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )
 
+@IgnoreExtraProperties
 data class MarketExpense(
     val id: String = "",
     val messId: String = "",
@@ -75,9 +113,12 @@ data class MarketExpense(
     val recordedBy: String = "",
     val receiptUrl: String? = null,
     val editReason: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )
 
+@IgnoreExtraProperties
 data class Deposit(
     val id: String = "",
     val messId: String = "",
@@ -88,20 +129,31 @@ data class Deposit(
     val description: String = "",
     val reference: String? = null,
     val recordedBy: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val deleted: Boolean = false,
+    val deletedAt: Long? = null,
+    val deletedBy: String? = null,
+    val timestamp: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )
 
+@IgnoreExtraProperties
 data class Notice(
     val id: String = "",
     val messId: String = "",
     val title: String = "",
     val content: String = "",
     val isPinned: Boolean = false,
+    val notifyAdmin: Boolean = false,
     val authorName: String = "",
+    val authorUid: String = "",
     val date: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )
 
+@IgnoreExtraProperties
 data class AuditLog(
     val id: String = "",
     val messId: String = "",
@@ -114,7 +166,9 @@ data class AuditLog(
     val previousValues: String? = null,
     val newValues: String? = null,
     val reason: String? = null,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )
 
 data class CustomRole(
@@ -136,6 +190,7 @@ data class ApprovalRequest(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@IgnoreExtraProperties
 data class BackupRecord(
     val id: String = "",
     val messId: String = "",
@@ -144,5 +199,53 @@ data class BackupRecord(
     val totalMeals: Double = 0.0,
     val totalExpenses: Double = 0.0,
     val totalDeposits: Double = 0.0,
-    val createdBy: String = ""
+    val createdBy: String = "",
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
+)
+
+data class MealDayPlan(
+    val date: String = "",
+    val slots: Map<String, Int> = emptyMap()
+)
+
+@IgnoreExtraProperties
+data class MealOffRequest(
+    val id: String = "",
+    val messId: String = "",
+    val memberUid: String = "",
+    val memberName: String = "",
+    val startDate: String = "",
+    val endDate: String = "",
+    val slots: List<String> = emptyList(),
+    val allSlots: Boolean = true,
+    val requestType: String = "OFF", // "OFF", "EXTRA", "MIXED"
+    val dayPlansJson: String? = null,
+    val reason: String? = null,
+    val status: String = "PENDING", // "PENDING", "APPROVED", "REJECTED"
+    val reviewedBy: String? = null,
+    val reviewedAt: Long? = null,
+    val rejectionReason: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
+)
+
+@IgnoreExtraProperties
+data class LeaveRequest(
+    val id: String = "",
+    val messId: String = "",
+    val memberUid: String = "",
+    val memberName: String = "",
+    val memberEmail: String = "",
+    val memberPhone: String = "",
+    val netBalance: Double = 0.0,
+    val reason: String? = null,
+    val status: String = "PENDING", // "PENDING", "APPROVED", "REJECTED"
+    val reviewedBy: String? = null,
+    val reviewedAt: Long? = null,
+    val rejectionReason: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val ownerUid: String = "",
+    val memberUids: List<String> = emptyList()
 )

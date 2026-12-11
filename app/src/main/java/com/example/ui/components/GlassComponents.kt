@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -30,20 +29,20 @@ import com.example.util.LocalLanguage
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = GlassBorder,
+    borderColor: Color = Slate700.copy(alpha = 0.45f),
     backgroundColor: Color = GlassSurfaceCard,
-    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(16.dp),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
-        modifier = modifier
-            .border(BorderStroke(1.dp, borderColor), shape)
-            .shadow(8.dp, shape, spotColor = CyanGlow.copy(alpha = 0.15f)),
+        modifier = modifier.border(BorderStroke(0.65.dp, borderColor), shape),
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = backgroundColor)
+        colors = CardDefaults.cardColors(containerColor = backgroundColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(contentPadding),
             content = content
         )
     }
@@ -65,8 +64,8 @@ fun StatCard(
 
     GlassCard(
         modifier = clickableModifier,
-        borderColor = accentColor.copy(alpha = 0.35f),
-        backgroundColor = Slate900.copy(alpha = 0.85f)
+        borderColor = Slate700.copy(alpha = 0.4f),
+        backgroundColor = Slate850
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -80,10 +79,10 @@ fun StatCard(
                     color = TextSecondary,
                     fontWeight = FontWeight.Medium
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
                 )
@@ -99,16 +98,16 @@ fun StatCard(
             }
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.15f)),
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accentColor.copy(alpha = 0.11f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/sbmessmate_launcher_icon_1794486090626"
+        android:drawable="@drawable/sbmessmate_modern_icon_1794632774805"
         android:gravity="center" />
 </layer-list>

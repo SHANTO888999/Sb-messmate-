@@ -1,18 +1,29 @@
 {
-  "functions": [
+  "firestore": [
     {
-      "source": "functions",
-      "codebase": "default",
-      "ignore": [
-        "node_modules",
-        ".git",
-        "firebase-debug.log",
-        "firebase-debug.*.log",
-        "*.local"
-      ]
+      "database": "ai-studio-android-sbmessma-54658a93-b49c-4c68-a682-2f48cb7a7da1",
+      "rules": "firestore.rules"
     }
   ],
-  "firestore": {
-    "rules": "firestore.rules"
+  "hosting": {
+    "public": "public",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ]
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8085
+    },
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9099
+    },
+    "ui": {
+      "enabled": false
+    }
   }
 }

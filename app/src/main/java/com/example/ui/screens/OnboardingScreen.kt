@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -16,15 +18,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -36,84 +41,108 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.data.local.SessionCache
 import com.example.data.model.Mess
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalTopNotification
 import com.example.ui.components.PhoneInputField
+import com.example.ui.components.UnifiedAuthCard
 import com.example.ui.theme.*
+import com.example.util.PhotoStorageHelper
+import com.example.util.str
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 
 @Composable
 fun OnboardingScreen(
     onComplete: (Mess) -> Unit,
     onBack: () -> Unit,
     onGoogleSignInClick: () -> Unit = {},
+    onEmailAuthSuccess: (uid: String, email: String, passwordUsed: String) -> Unit = { _, _, _ -> },
+    signInEventTick: Int = 0,
+    isGoogleSignInLoading: Boolean = false,
+    googleAuthError: String? = null,
+    currentUserEmail: String? = null,
+    currentUserName: String? = null,
     onCreateMessSubmit: (name: String, address: String, adminName: String, phone: String, email: String, limit: Int, fund: Double, photoUrl: String?, (Mess) -> Unit, (String) -> Unit) -> Unit
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val sessionCache = remember(context) { SessionCache(context) }
+    val topNotification = LocalTopNotification.current
 
-    var step by remember { mutableIntStateOf(1) }
+    var step by rememberSaveable { mutableIntStateOf(1) }
+    var awaitingGoogleSignInAdvance by rememberSaveable { mutableStateOf(false) }
 
-    // Account credentials (Step 1)
-    var authEmail by remember { mutableStateOf("") }
-    var authPassword by remember { mutableStateOf("") }
+    val activeAuthUser = Firebase.auth.currentUser
+    val effectiveSignedInEmail = currentUserEmail ?: activeAuthUser?.email
+    val effectiveSignedInName = currentUserName ?: activeAuthUser?.displayName
+
+    // Account verification (Step 1 via Google Sign-In)
+    var authEmail by rememberSaveable { mutableStateOf(effectiveSignedInEmail ?: "") }
 
     // Mess details (Step 2)
-    var messName by remember { mutableStateOf("") }
-    var messAddress by remember { mutableStateOf("") }
-    var memberLimit by remember { mutableStateOf("20") }
-    var openingFund by remember { mutableStateOf("0") }
+    var messName by rememberSaveable { mutableStateOf("") }
+    var messAddress by rememberSaveable { mutableStateOf("") }
+    var memberLimit by rememberSaveable { mutableStateOf("20") }
+    var openingFund by rememberSaveable { mutableStateOf("0") }
 
     // Admin details & verification (Step 3)
-    var adminName by remember { mutableStateOf("") }
-    var adminPhone by remember { mutableStateOf("") }
-    var adminCountryCode by remember { mutableStateOf("+88") }
-    var adminCountryFlag by remember { mutableStateOf("🇧🇩") }
-    var adminEmail by remember { mutableStateOf("") }
-    var idType by remember { mutableStateOf("National ID Card (NID)") }
-    var idNumber by remember { mutableStateOf("") }
+    var adminName by rememberSaveable { mutableStateOf(effectiveSignedInName ?: "") }
+    var adminPhone by rememberSaveable { mutableStateOf("") }
+    var adminCountryCode by rememberSaveable { mutableStateOf("+88") }
+    var adminCountryFlag by rememberSaveable { mutableStateOf("🇧🇩") }
+    var adminEmail by rememberSaveable { mutableStateOf(effectiveSignedInEmail ?: "") }
+    var idType by rememberSaveable { mutableStateOf("National ID Card (NID)") }
+    var idNumber by rememberSaveable { mutableStateOf("") }
     var selectedProfilePhotoUri by remember { mutableStateOf<Uri?>(null) }
     var selectedCoverPhotoUri by remember { mutableStateOf<Uri?>(null) }
 
     var generatedMess by remember { mutableStateOf<Mess?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var successNotice by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
 
-    fun notifyNotice(msg: String) {
+    fun notifyError(msg: String) {
+        successNotice = null
         errorMessage = msg
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = msg,
-                withDismissAction = true,
-                duration = SnackbarDuration.Short
-            )
+        topNotification.showError(msg)
+    }
+
+    fun notifySuccess(msg: String) {
+        errorMessage = null
+        successNotice = msg
+        topNotification.showSuccess(msg)
+    }
+
+    // Handle Android Back button cleanly across all steps (3 -> 2 -> 1 -> Landing)
+    BackHandler {
+        errorMessage = null
+        successNotice = null
+        if (step in 2..3) {
+            step--
+        } else {
+            onBack()
         }
     }
 
-    // Active AuthStateListener so Google Sign-In automatically advances to Step 2
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            val user = auth.currentUser
-            if (user != null) {
-                user.email?.let { email ->
-                    if (authEmail.isBlank()) authEmail = email
-                    if (adminEmail.isBlank()) adminEmail = email
-                }
-                user.displayName?.let { name ->
-                    if (adminName.isBlank()) adminName = name
-                }
-                if (step == 1) {
-                    step = 2
-                    notifyNotice("✔ Authenticated as ${user.email ?: "Google User"}")
-                }
-            }
+    // Sync contact details whenever Google user updates, and advance ONLY after an explicit Step 1 sign-in tap
+    var handledSignInTick by rememberSaveable { mutableIntStateOf(signInEventTick) }
+    LaunchedEffect(signInEventTick, effectiveSignedInEmail, effectiveSignedInName) {
+        effectiveSignedInEmail?.let { email ->
+            if (authEmail.isBlank() || awaitingGoogleSignInAdvance) authEmail = email
+            if (adminEmail.isBlank() || awaitingGoogleSignInAdvance) adminEmail = email
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose {
-            Firebase.auth.removeAuthStateListener(listener)
+        effectiveSignedInName?.let { dispName ->
+            if (adminName.isBlank() || awaitingGoogleSignInAdvance) adminName = dispName
+        }
+        if (signInEventTick > handledSignInTick) {
+            handledSignInTick = signInEventTick
+            if (awaitingGoogleSignInAdvance && Firebase.auth.currentUser != null && step == 1) {
+                awaitingGoogleSignInAdvance = false
+                step = 2
+                notifySuccess("Authenticated as ${effectiveSignedInEmail ?: "Google User"}")
+            }
         }
     }
 
@@ -145,13 +174,13 @@ fun OnboardingScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = str("back"),
                         tint = TextPrimary
                     )
                 }
 
                 Text(
-                    text = "Create Mess (Step ${step}/3)",
+                    text = "${str("create_mess_short")} (${str("step")} ${step}/3)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
@@ -180,6 +209,26 @@ fun OnboardingScreen(
                 }
             }
 
+            if (successNotice != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = EmeraldGlow.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldGlowLight)
+                        Text(text = successNotice!!, color = Color.White, fontSize = 13.sp)
+                    }
+                }
+            }
+
             if (errorMessage != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -205,29 +254,33 @@ fun OnboardingScreen(
                 when (currentStep) {
                     1 -> Step1AccountAuth(
                         email = authEmail,
-                        onEmailChange = {
-                            authEmail = it
-                            if (adminEmail.isBlank()) adminEmail = it
+                        isAuthenticated = activeAuthUser != null && !effectiveSignedInEmail.isNullOrBlank(),
+                        isSignInLoading = isGoogleSignInLoading,
+                        googleAuthError = googleAuthError,
+                        onGoogleSignInClick = {
                             errorMessage = null
+                            successNotice = null
+                            awaitingGoogleSignInAdvance = true
+                            onGoogleSignInClick()
                         },
-                        password = authPassword,
-                        onPasswordChange = {
-                            authPassword = it
+                        onEmailAuthSuccess = { uid, email, pass ->
                             errorMessage = null
+                            successNotice = "Authenticated as $email"
+                            authEmail = email
+                            adminEmail = email
+                            onEmailAuthSuccess(uid, email, pass)
+                            step = 2
                         },
-                        onGoogleSignInClick = onGoogleSignInClick,
-                        onNext = {
-                            if (authEmail.isBlank()) {
-                                notifyNotice("⚠ Please enter your Gmail address")
-                            } else if (!authEmail.contains("@") || !authEmail.contains(".")) {
-                                notifyNotice("⚠ Please enter a valid Gmail address (e.g. user@gmail.com)")
-                            } else if (authPassword.isNotBlank() && authPassword.length < 6) {
-                                notifyNotice("⚠ Password must be at least 6 characters long")
-                            } else {
-                                errorMessage = null
-                                if (adminEmail.isBlank()) adminEmail = authEmail
-                                step = 2
+                        onAuthError = { msg -> notifyError(msg) },
+                        onAuthNotice = { msg -> notifySuccess(msg) },
+                        onContinueExisting = {
+                            errorMessage = null
+                            successNotice = null
+                            if (authEmail.isBlank() && !effectiveSignedInEmail.isNullOrBlank()) {
+                                authEmail = effectiveSignedInEmail
                             }
+                            if (adminEmail.isBlank()) adminEmail = authEmail
+                            step = 2
                         }
                     )
 
@@ -248,11 +301,12 @@ fun OnboardingScreen(
                         onOpeningFundChange = { openingFund = it },
                         onNext = {
                             if (messName.isBlank()) {
-                                notifyNotice("⚠ Please enter Mess Name")
+                                notifyError("Please enter Mess Name")
                             } else if (messAddress.isBlank()) {
-                                notifyNotice("⚠ Please enter Mess Address / Location")
+                                notifyError("Please enter Mess Address / Location")
                             } else {
                                 errorMessage = null
+                                successNotice = null
                                 step = 3
                             }
                         }
@@ -289,11 +343,11 @@ fun OnboardingScreen(
                         isLoading = isLoading,
                         onCreateMess = {
                             if (adminName.isBlank()) {
-                                notifyNotice("⚠ Please enter Admin Full Name")
+                                notifyError("Please enter Admin Full Name")
                             } else if (adminPhone.isBlank() || adminPhone.length != 11) {
-                                notifyNotice("⚠ Please enter a valid 11-digit Mobile Number")
+                                notifyError("Please enter a valid 11-digit Mobile Number")
                             } else if (idNumber.isBlank()) {
-                                notifyNotice("⚠ Please enter your ID Document Number")
+                                notifyError("Please enter your ID Document Number")
                             } else {
                                 isLoading = true
                                 errorMessage = null
@@ -301,9 +355,23 @@ fun OnboardingScreen(
                                 val limit = memberLimit.toIntOrNull() ?: 20
                                 val fund = openingFund.toDoubleOrNull() ?: 0.0
                                 val fullPhone = "$adminCountryCode $adminPhone"
+                                val activeUid = Firebase.auth.currentUser?.uid.orEmpty()
+                                val persistedProfile = selectedProfilePhotoUri?.let {
+                                    PhotoStorageHelper.persistProfileAvatarDataUri(context, it, activeUid)
+                                }
+                                selectedCoverPhotoUri?.let {
+                                    val persistedCover = PhotoStorageHelper.persistPickedImage(
+                                        context,
+                                        it,
+                                        "cover_${activeUid.ifBlank { "admin" }}_${System.currentTimeMillis()}.jpg"
+                                    )
+                                    if (activeUid.isNotBlank()) {
+                                        sessionCache.saveCoverPhotoUrl(activeUid, persistedCover)
+                                    }
+                                }
                                 onCreateMessSubmit(
                                     messName, messAddress, adminName, fullPhone, effectiveEmail, limit, fund,
-                                    selectedProfilePhotoUri?.toString(),
+                                    persistedProfile,
                                     { created ->
                                         isLoading = false
                                         generatedMess = created
@@ -311,7 +379,7 @@ fun OnboardingScreen(
                                     },
                                     { err ->
                                         isLoading = false
-                                        notifyNotice("❌ Mess creation failed: $err")
+                                        notifyError("Mess creation failed: $err")
                                     }
                                 )
                             }
@@ -327,219 +395,80 @@ fun OnboardingScreen(
                 }
             }
         }
-
-        // Snackbar Host for immediate feedback
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(16.dp)
-        )
     }
 }
 
 // ==============================================================================
-// STEP 1: Account / Sign In Page (Gmail + Password & Google Sign-In)
+// STEP 1: Account Verification (Google Sign-In + Contact Email)
 // ==============================================================================
 @Composable
 private fun Step1AccountAuth(
     email: String,
-    onEmailChange: (String) -> Unit,
-    password: String,
-    onPasswordChange: (String) -> Unit,
+    isAuthenticated: Boolean,
+    isSignInLoading: Boolean,
+    googleAuthError: String?,
     onGoogleSignInClick: () -> Unit,
-    onNext: () -> Unit
+    onEmailAuthSuccess: (uid: String, email: String, passwordUsed: String) -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthNotice: (String) -> Unit,
+    onContinueExisting: () -> Unit
 ) {
-    val focusManager = LocalFocusManager.current
-    var isPasswordVisible by remember { mutableStateOf(false) }
-
-    val isEmailError = email.isNotBlank() && (!email.contains("@") || !email.contains("."))
-    val isPasswordError = password.isNotBlank() && password.length < 6
-
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("onboarding_step1_list")
     ) {
         item {
             Text(
-                text = "Step 1: Admin Account",
+                text = str("account_signup"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = CyanGlow
             )
-            Text(
-                text = "Sign in or enter your Gmail credentials to create a new mess",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
+        }
+
+        // Dual Login Method: 1) Gmail + Password  OR  2) 1-Click Sign-up with Google
+        item {
+            UnifiedAuthCard(
+                googleButtonTag = "onboarding_google_signin_button",
+                emailFieldTag = "onboarding_email_auth_input",
+                passwordFieldTag = "onboarding_password_auth_input",
+                submitButtonTag = "onboarding_email_auth_submit",
+                googleButtonText = str("sign_up_google"),
+                submitButtonText = str("continue_gmail_pass"),
+                isGoogleSignInLoading = isSignInLoading,
+                initialEmail = email,
+                externalError = googleAuthError,
+                allowCreateAccountMode = true,
+                onGoogleSignInClick = onGoogleSignInClick,
+                onEmailAuthSuccess = onEmailAuthSuccess,
+                onAuthError = onAuthError,
+                onAuthNotice = onAuthNotice
             )
         }
 
-        // Gmail Text Box with real-time validation
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = onEmailChange,
-                    label = { Text("Gmail Address") },
-                    placeholder = { Text("your.email@gmail.com") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Email, contentDescription = null, tint = if (isEmailError) RoseGlow else CyanGlow)
-                    },
-                    isError = isEmailError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                    ),
-                    singleLine = true,
+        if (isAuthenticated && email.isNotBlank()) {
+            item {
+                OutlinedButton(
+                    onClick = onContinueExisting,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("input_auth_email"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (isEmailError) RoseGlow else CyanGlow,
-                        unfocusedBorderColor = if (isEmailError) RoseGlow else Slate600
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                if (isEmailError) {
-                    Text(
-                        text = "Enter a valid Gmail address (e.g. user@gmail.com)",
-                        color = RoseGlow,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-            }
-        }
-
-        // Password Text Box with real-time validation
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = onPasswordChange,
-                    label = { Text("Password") },
-                    placeholder = { Text("••••••••") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = if (isPasswordError) RoseGlow else CyanGlow)
-                    },
-                    trailingIcon = {
-                        IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
-                            Icon(
-                                imageVector = if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = "Toggle password",
-                                tint = TextSecondary
-                            )
-                        }
-                    },
-                    isError = isPasswordError,
-                    visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            focusManager.clearFocus()
-                            onNext()
-                        }
-                    ),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_auth_password"),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = if (isPasswordError) RoseGlow else CyanGlow,
-                        unfocusedBorderColor = if (isPasswordError) RoseGlow else Slate600
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                if (isPasswordError) {
-                    Text(
-                        text = "Password must be at least 6 characters",
-                        color = RoseGlow,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                }
-            }
-        }
-
-        // Proceed to Mess Details Button
-        item {
-            Button(
-                onClick = {
-                    focusManager.clearFocus()
-                    onNext()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("onboarding_step1_next_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
-            ) {
-                Text("Proceed to Mess Details", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-            }
-        }
-
-        // Divider OR
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HorizontalDivider(modifier = Modifier.weight(1f), color = Slate700)
-                Text(
-                    text = "OR",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                HorizontalDivider(modifier = Modifier.weight(1f), color = Slate700)
-            }
-        }
-
-        // Google Sign-In Button
-        item {
-            Surface(
-                onClick = onGoogleSignInClick,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("onboarding_google_signin_button"),
-                shape = RoundedCornerShape(14.dp),
-                color = Color.White,
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(48.dp)
+                        .testTag("onboarding_step1_next_button")
                 ) {
-                    Surface(
-                        modifier = Modifier.size(24.dp),
-                        shape = CircleShape,
-                        color = Color(0xFF4285F4)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("G", color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = EmeraldGlowLight, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Continue with Google Account",
-                        color = Color(0xFF1E293B),
+                        text = "${str("continue_as")} $email",
+                        color = EmeraldGlowLight,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 13.sp
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = EmeraldGlowLight, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -569,15 +498,10 @@ private fun Step2MessDetails(
     ) {
         item {
             Text(
-                text = "Step 2: Mess Details",
+                text = str("mess_details"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = CyanGlow
-            )
-            Text(
-                text = "Enter foundational details for your mess community",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
             )
         }
 
@@ -586,8 +510,8 @@ private fun Step2MessDetails(
             OutlinedTextField(
                 value = messName,
                 onValueChange = onMessNameChange,
-                label = { Text("Mess Name") },
-                placeholder = { Text("e.g. Uttara Premier Bachelor Mess") },
+                label = { Text(str("mess_name_label")) },
+                placeholder = { Text("Uttara Premier Mess") },
                 leadingIcon = {
                     Icon(Icons.Default.Home, contentDescription = null, tint = CyanGlow)
                 },
@@ -614,8 +538,8 @@ private fun Step2MessDetails(
             OutlinedTextField(
                 value = messAddress,
                 onValueChange = onMessAddressChange,
-                label = { Text("Mess Address / Location") },
-                placeholder = { Text("e.g. House 42, Road 11, Sector 4, Uttara, Dhaka") },
+                label = { Text(str("mess_address_label")) },
+                placeholder = { Text("Uttara, Dhaka") },
                 leadingIcon = {
                     Icon(Icons.Default.LocationOn, contentDescription = null, tint = CyanGlow)
                 },
@@ -646,7 +570,7 @@ private fun Step2MessDetails(
                 OutlinedTextField(
                     value = memberLimit,
                     onValueChange = onMemberLimitChange,
-                    label = { Text("Max Member Slots") },
+                    label = { Text(str("member_limit_label")) },
                     leadingIcon = {
                         Icon(Icons.Default.Group, contentDescription = null, tint = CyanGlow)
                     },
@@ -671,7 +595,7 @@ private fun Step2MessDetails(
                 OutlinedTextField(
                     value = openingFund,
                     onValueChange = onOpeningFundChange,
-                    label = { Text("Initial Fund (৳)") },
+                    label = { Text(str("opening_fund_label")) },
                     leadingIcon = {
                         Icon(Icons.Default.AttachMoney, contentDescription = null, tint = CyanGlow)
                     },
@@ -713,9 +637,9 @@ private fun Step2MessDetails(
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
             ) {
-                Text("Proceed to Admin Info", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(str("proceed_next"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(modifier = Modifier.width(6.dp))
-                Icon(Icons.Default.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -755,15 +679,15 @@ private fun Step3AdminInfo(
         "Passport / Driving License"
     )
 
-    // Launchers for Profile & Cover Photo
+    // Launchers for Profile & Cover Photo using zero-permission Photo Picker
     val profilePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         onProfilePhotoSelected(uri)
     }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         onCoverPhotoSelected(uri)
     }
@@ -776,15 +700,10 @@ private fun Step3AdminInfo(
     ) {
         item {
             Text(
-                text = "Step 3: Admin & Verification Profile",
+                text = str("admin_details"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = CyanGlow
-            )
-            Text(
-                text = "Enter admin details, profile photo, and NID/document photo",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
             )
         }
 
@@ -793,8 +712,8 @@ private fun Step3AdminInfo(
             OutlinedTextField(
                 value = adminName,
                 onValueChange = onAdminNameChange,
-                label = { Text("Admin Full Name") },
-                placeholder = { Text("e.g. Tanvir Ahmed") },
+                label = { Text(str("full_name_label")) },
+                placeholder = { Text("Tanvir Ahmed") },
                 leadingIcon = {
                     Icon(Icons.Default.Person, contentDescription = null, tint = CyanGlow)
                 },
@@ -824,10 +743,10 @@ private fun Step3AdminInfo(
                 selectedCode = adminCountryCode,
                 selectedFlag = adminCountryFlag,
                 onCountryCodeChange = onCountryCodeChange,
-                label = "Mobile Number (11 digits)",
+                label = str("mobile_label"),
                 placeholder = "017XXXXXXXX",
                 isError = isPhoneError,
-                errorMessage = "Enter a valid 11-digit mobile number",
+                errorMessage = str("mobile_label"),
                 imeAction = ImeAction.Next,
                 onImeAction = { focusManager.moveFocus(FocusDirection.Down) },
                 modifier = Modifier.fillMaxWidth(),
@@ -845,7 +764,7 @@ private fun Step3AdminInfo(
                     value = idType,
                     onValueChange = {},
                     readOnly = true,
-                    label = { Text("ID Document Type") },
+                    label = { Text(str("id_doc_type_label")) },
                     leadingIcon = {
                         Icon(Icons.Default.Badge, contentDescription = null, tint = CyanGlow)
                     },
@@ -881,8 +800,8 @@ private fun Step3AdminInfo(
             OutlinedTextField(
                 value = idNumber,
                 onValueChange = onIdNumberChange,
-                label = { Text("Document ID Number / Student ID") },
-                placeholder = { Text("e.g. NID or Student Registration No.") },
+                label = { Text(str("id_doc_number_label")) },
+                placeholder = { Text("NID / Student ID") },
                 leadingIcon = {
                     Icon(Icons.Default.Numbers, contentDescription = null, tint = CyanGlow)
                 },
@@ -919,7 +838,9 @@ private fun Step3AdminInfo(
                     modifier = Modifier
                         .weight(1f)
                         .height(115.dp)
-                        .clickable { profilePickerLauncher.launch("image/*") },
+                        .clickable {
+                            profilePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                     shape = RoundedCornerShape(14.dp),
                     color = Slate850,
                     border = BorderStroke(
@@ -944,7 +865,7 @@ private fun Step3AdminInfo(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Profile Attached",
+                                text = str("profile_attached"),
                                 color = EmeraldGlowLight,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
@@ -961,15 +882,10 @@ private fun Step3AdminInfo(
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "1. Profile Photo",
+                                text = str("profile_photo"),
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
-                            )
-                            Text(
-                                text = "Personal Photo",
-                                color = TextSecondary,
-                                fontSize = 10.sp
                             )
                         }
                     }
@@ -980,7 +896,9 @@ private fun Step3AdminInfo(
                     modifier = Modifier
                         .weight(1f)
                         .height(115.dp)
-                        .clickable { coverPickerLauncher.launch("image/*") },
+                        .clickable {
+                            coverPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                     shape = RoundedCornerShape(14.dp),
                     color = Slate850,
                     border = BorderStroke(
@@ -1005,7 +923,7 @@ private fun Step3AdminInfo(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Cover Attached",
+                                text = str("cover_attached"),
                                 color = EmeraldGlowLight,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
@@ -1022,15 +940,10 @@ private fun Step3AdminInfo(
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "2. Cover Photo",
+                                text = str("cover_photo"),
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
-                            )
-                            Text(
-                                text = "NID / ID Document",
-                                color = TextSecondary,
-                                fontSize = 10.sp
                             )
                         }
                     }
@@ -1059,7 +972,7 @@ private fun Step3AdminInfo(
                 } else {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Create Mess", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(str("create_mess_short"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
             }
         }
@@ -1098,19 +1011,22 @@ private fun Step4ActivationSuccess(
         }
 
         Text(
-            text = "Mess Created Successfully!",
+            text = str("mess_created"),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.ExtraBold,
             color = TextPrimary,
             textAlign = TextAlign.Center
         )
 
-        Text(
-            text = "Your mess '${mess?.name ?: ""}' is now live on sb-messmate.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-            textAlign = TextAlign.Center
-        )
+        if (!mess?.name.isNullOrBlank()) {
+            Text(
+                text = mess!!.name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = CyanGlowLight,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+        }
 
         // Reveal Secret Key
         GlassCard(
@@ -1123,7 +1039,7 @@ private fun Step4ActivationSuccess(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "MESS SECRET KEY",
+                    text = str("secret_key").uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = EmeraldGlowLight,
                     fontWeight = FontWeight.Bold
@@ -1135,13 +1051,6 @@ private fun Step4ActivationSuccess(
                     fontWeight = FontWeight.ExtraBold,
                     color = TextPrimary,
                     letterSpacing = 2.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Share this key exclusively with your members so they can join.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center
                 )
             }
         }
@@ -1155,7 +1064,7 @@ private fun Step4ActivationSuccess(
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
         ) {
-            Text("Open Admin Dashboard", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(str("open_admin_dashboard"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
 }

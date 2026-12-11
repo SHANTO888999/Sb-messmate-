@@ -1,118 +1,55 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalTopNotification
+import com.example.ui.components.UnifiedAuthCard
 import com.example.ui.theme.*
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import com.example.util.str
 
 @Composable
 fun LoginExistingMessScreen(
+    currentUserEmail: String?,
+    hasActiveMess: Boolean,
+    isSyncing: Boolean = false,
+    isGoogleSignInLoading: Boolean = false,
+    syncErrorMessage: String? = null,
+    noMessFoundNotice: String? = null,
+    googleAuthError: String? = null,
     onBack: () -> Unit,
     onGoogleSignInClick: () -> Unit,
-    onLoginSuccess: () -> Unit,
-    onNoMessFoundRedirectToCreate: (String) -> Unit
+    onEmailAuthSuccess: (uid: String, email: String, passwordUsed: String) -> Unit = { _, _, _ -> },
+    onCheckMessSession: () -> Unit,
+    onCreateNewMessClick: () -> Unit,
+    onJoinExistingMessClick: () -> Unit = {},
+    onSignOutClick: () -> Unit
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
-    val snackbarHostState = remember { SnackbarHostState() }
+    val topNotification = LocalTopNotification.current
 
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var isPasswordVisible by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
-
-    fun notifyNotice(msg: String) {
-        errorMessage = msg
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = msg,
-                withDismissAction = true,
-                duration = SnackbarDuration.Short
-            )
-        }
+    BackHandler {
+        onBack()
     }
-
-    // Active AuthStateListener for Google Sign-In verification
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            val user = auth.currentUser
-            if (user != null) {
-                notifyNotice("✔ Authenticated as ${user.email ?: "Google User"}")
-                onLoginSuccess()
-            }
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose {
-            Firebase.auth.removeAuthStateListener(listener)
-        }
-    }
-
-    fun performEmailLogin() {
-        if (email.isBlank()) {
-            notifyNotice("⚠ Please enter your Gmail Address")
-            return
-        } else if (!email.contains("@") || !email.contains(".")) {
-            notifyNotice("⚠ Please enter a valid Gmail Address (e.g. user@gmail.com)")
-            return
-        } else if (password.isBlank()) {
-            notifyNotice("⚠ Please enter your Password")
-            return
-        }
-
-        isLoading = true
-        errorMessage = null
-
-        coroutineScope.launch {
-            try {
-                Firebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
-                isLoading = false
-                notifyNotice("✔ Login Successful!")
-                onLoginSuccess()
-            } catch (e: Exception) {
-                isLoading = false
-                val msg = e.localizedMessage ?: "Invalid credentials"
-                if (msg.contains("no user record") || msg.contains("user-not-found") || msg.contains("invalid-credential")) {
-                    onNoMessFoundRedirectToCreate("No existing mess found for '$email'. Redirecting to Create Mess...")
-                } else {
-                    notifyNotice("❌ Authentication Failed: $msg")
-                }
-            }
-        }
-    }
-
-    val isEmailError = email.isNotBlank() && (!email.contains("@") || !email.contains("."))
 
     Box(
         modifier = Modifier
@@ -136,11 +73,15 @@ fun LoginExistingMessScreen(
                     onClick = onBack,
                     modifier = Modifier.testTag("login_existing_back_button")
                 ) {
-                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = str("back"),
+                        tint = TextPrimary
+                    )
                 }
 
                 Text(
-                    text = "Access Existing Mess",
+                    text = str("access_existing_mess"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
@@ -149,222 +90,202 @@ fun LoginExistingMessScreen(
                 Box(modifier = Modifier.size(48.dp))
             }
 
-            if (errorMessage != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = RoseGlow.copy(alpha = 0.15f),
-                    border = BorderStroke(1.dp, RoseGlow),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Error, contentDescription = null, tint = RoseGlow)
-                        Text(text = errorMessage!!, color = Color.White, fontSize = 13.sp)
-                    }
-                }
-            }
-
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login_existing_list")
             ) {
                 item {
                     Text(
-                        text = "Already Have a Mess Account?",
+                        text = str("sign_in"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = CyanGlow
                     )
-                    Text(
-                        text = "Sign in with your registered Gmail address or Google account",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
                 }
 
-                // Text box 1: Gmail Address
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = {
-                                email = it
-                                errorMessage = null
-                            },
-                            label = { Text("Gmail Address") },
-                            placeholder = { Text("your.email@gmail.com") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Email, contentDescription = null, tint = if (isEmailError) RoseGlow else CyanGlow)
-                            },
-                            isError = isEmailError,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Email,
-                                imeAction = ImeAction.Next
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                            ),
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("input_existing_email"),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = if (isEmailError) RoseGlow else CyanGlow,
-                                unfocusedBorderColor = if (isEmailError) RoseGlow else Slate600
-                            ),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        if (isEmailError) {
-                            Text(
-                                text = "Enter a valid Gmail address (e.g. user@gmail.com)",
-                                color = RoseGlow,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Text box 2: Password
-                item {
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            errorMessage = null
-                        },
-                        label = { Text("Password") },
-                        placeholder = { Text("••••••••") },
-                        leadingIcon = {
-                            Icon(Icons.Default.Lock, contentDescription = null, tint = CyanGlow)
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
-                                Icon(
-                                    imageVector = if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                    contentDescription = "Toggle password",
-                                    tint = TextSecondary
-                                )
-                            }
-                        },
-                        visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                focusManager.clearFocus()
-                                performEmailLogin()
-                            }
-                        ),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input_existing_password"),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CyanGlow,
-                            unfocusedBorderColor = Slate600
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                }
-
-                // Sign In Button
-                item {
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            performEmailLogin()
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("login_existing_submit_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = CyanGlow, contentColor = Color.Black)
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color.Black)
-                        } else {
-                            Text("Sign In to Mess", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
-                // Divider OR
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = Slate700)
-                        Text(
-                            text = "OR",
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        HorizontalDivider(modifier = Modifier.weight(1f), color = Slate700)
-                    }
-                }
-
-                // Google Sign-In Button
-                item {
-                    Surface(
-                        onClick = onGoogleSignInClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("login_existing_google_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                // Compact active-session bar when an account is already connected (never hides the login form below)
+                if (currentUserEmail != null) {
+                    item {
+                        GlassCard(
+                            borderColor = EmeraldGlow.copy(alpha = 0.5f),
+                            backgroundColor = Slate850,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Surface(
-                                modifier = Modifier.size(24.dp),
-                                shape = CircleShape,
-                                color = Color(0xFF4285F4)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("G", color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = EmeraldGlowLight
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = str("active_session_detected"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = currentUserEmail,
+                                            color = CyanGlowLight,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onSignOutClick,
+                                        enabled = !isSyncing && !isGoogleSignInLoading,
+                                        modifier = Modifier.testTag("login_existing_switch_account_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = str("sign_out"),
+                                            tint = RoseGlow
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = onCheckMessSession,
+                                    enabled = !isSyncing && !isGoogleSignInLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("login_existing_sync_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldGlow,
+                                        contentColor = Color.Black
+                                    )
+                                ) {
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.5.dp, color = Color.Black)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(str("restoring_mess"), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    } else {
+                                        Text(
+                                            text = if (hasActiveMess) str("open_my_mess_dashboard") else "${str("restore_mess_for")} $currentUserEmail",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "Continue with Google Account",
-                                color = Color(0xFF1E293B),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
+                        }
+                    }
+                }
+
+                if (!syncErrorMessage.isNullOrBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = RoseGlow.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, RoseGlow),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.Error, contentDescription = null, tint = RoseGlow)
+                                Text(
+                                    text = syncErrorMessage,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!noMessFoundNotice.isNullOrBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = AmberGlow.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, AmberGlow),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.Info, contentDescription = null, tint = AmberGlow)
+                                Text(
+                                    text = noMessFoundNotice,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Always-visible Unified Dual Login System: Gmail + Password OR 1-Click Sign-in with Google
+                item {
+                    UnifiedAuthCard(
+                        googleButtonTag = "login_existing_google_button",
+                        emailFieldTag = "login_existing_email_input",
+                        passwordFieldTag = "login_existing_password_input",
+                        submitButtonTag = "login_existing_email_submit",
+                        googleButtonText = str("sign_in_google"),
+                        submitButtonText = str("login_gmail_pass"),
+                        isGoogleSignInLoading = isGoogleSignInLoading || isSyncing,
+                        externalError = googleAuthError,
+                        allowCreateAccountMode = false,
+                        onGoogleSignInClick = onGoogleSignInClick,
+                        onEmailAuthSuccess = onEmailAuthSuccess,
+                        onAuthNotice = { msg ->
+                            topNotification.showInfo(msg)
+                        }
+                    )
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onJoinExistingMessClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("login_existing_join_redirect"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldGlow.copy(alpha = 0.6f))
+                        ) {
+                            Text(str("join_mess"), color = EmeraldGlowLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        OutlinedButton(
+                            onClick = onCreateNewMessClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("login_existing_create_redirect"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.6f))
+                        ) {
+                            Text(str("create_mess_short"), color = CyanGlowLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
             }
         }
-
-        // Snackbar Host for immediate feedback
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(16.dp)
-        )
     }
 }

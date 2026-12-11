@@ -1,29 +1,44 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Deposit
 import com.example.data.model.MarketExpense
 import com.example.data.model.MealEntry
+import com.example.data.model.Mess
 import com.example.data.model.MessMember
 import com.example.ui.components.GlassCard
+import com.example.ui.components.LocalTopNotification
 import com.example.ui.theme.*
+import com.example.util.LocalLanguage
+import com.example.util.MessDateHelper
+import com.example.util.PdfExportHelper
+import com.example.util.isBengali
+import com.example.util.str
+import kotlinx.coroutines.launch
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LedgerTab(
     members: List<MessMember>,
@@ -32,40 +47,113 @@ fun LedgerTab(
     deposits: List<Deposit>,
     openingFund: Double = 0.0,
     currentUserId: String? = null,
-    isAdmin: Boolean = true
+    currentUserName: String = "",
+    messName: String = "SB-MessMate",
+    isAdmin: Boolean = true,
+    mess: Mess? = null
 ) {
-    var selectedView by remember { mutableStateOf(if (isAdmin) "MESS" else "PERSONAL") }
+    val context = LocalContext.current
+    val topNotification = LocalTopNotification.current
+    val coroutineScope = rememberCoroutineScope()
+    val bn = isBengali()
 
-    val totalMeals = meals.sumOf { it.totalMeals }
-    val totalExpenses = expenses.sumOf { it.amount }
+    val availableCycles = remember(mess, meals, expenses, deposits, bn) {
+        MessDateHelper.availableLedgerCycles(
+            mess = mess,
+            meals = meals,
+            expenses = expenses,
+            deposits = deposits,
+            isBengali = bn
+        )
+    }
+    var selectedCycleStart by remember(availableCycles.firstOrNull()?.startDate) {
+        mutableStateOf(availableCycles.firstOrNull()?.startDate ?: "")
+    }
+    val selectedCycle = availableCycles.firstOrNull { it.startDate == selectedCycleStart }
+        ?: availableCycles.first()
+
+    var showCyclePickerSheet by remember { mutableStateOf(false) }
+    var selectedView by remember { mutableStateOf(if (isAdmin) "MESS" else "PERSONAL") }
+    var isExportingMessPdf by remember { mutableStateOf(false) }
+    var isExportingPersonalPdf by remember { mutableStateOf(false) }
+
+    val cycleMeals = remember(meals, selectedCycle) {
+        meals.filter { MessDateHelper.isDateInCycle(it.date, selectedCycle) }
+    }
+    val cycleExpenses = remember(expenses, selectedCycle) {
+        expenses.filter { MessDateHelper.isDateInCycle(it.date, selectedCycle) }
+    }
+    val cycleDeposits = remember(deposits, selectedCycle) {
+        deposits.filter { MessDateHelper.isDateInCycle(it.date, selectedCycle) }
+    }
+
+    val effectiveOpeningFund = if (selectedCycle.isCurrent) openingFund else 0.0
+    val totalMeals = cycleMeals.sumOf { it.totalMeals }
+    val totalExpenses = cycleExpenses.sumOf { it.amount }
     val mealRate = if (totalMeals > 0.0) totalExpenses / totalMeals else 0.0
-    val totalDeposits = deposits.sumOf { it.amount }
-    val fundBalance = openingFund + totalDeposits - totalExpenses
+    val activeDeposits = remember(cycleDeposits) { cycleDeposits.filter { !it.deleted } }
+    val totalDeposits = activeDeposits.sumOf { it.amount }
+    val fundBalance = effectiveOpeningFund + totalDeposits - totalExpenses
+    val langState = LocalLanguage.current
+    val cycleMembers = remember(members, selectedCycle, cycleMeals, activeDeposits) {
+        MessDateHelper.resolveMembersForCycle(
+            members = members,
+            cycle = selectedCycle,
+            cycleMeals = cycleMeals,
+            cycleDeposits = activeDeposits
+        )
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Toggle between Personal & Mess Ledger
+        // Top Row: Left Month/Cycle Selector + Right Mess / Personal Segmented Toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(
-                    text = "Financial Ledgers",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "Verified calculations & member settlements",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
+            Surface(
+                onClick = { showCyclePickerSheet = true },
+                shape = RoundedCornerShape(12.dp),
+                color = Slate800,
+                border = BorderStroke(1.dp, CyanGlow.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 8.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("ledger_cycle_selector")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = str("select_month_cycle"),
+                        tint = CyanGlowLight,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = selectedCycle.label,
+                        color = TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = null,
+                        tint = CyanGlowLight,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             Surface(
@@ -81,9 +169,10 @@ fun LedgerTab(
                             contentColor = if (selectedView == "MESS") Color.Black else TextSecondary
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("ledger_tab_mess_button")
                     ) {
-                        Text("Mess Ledger", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(str("ledger_mess"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -93,18 +182,21 @@ fun LedgerTab(
                             contentColor = if (selectedView == "PERSONAL") Color.Black else TextSecondary
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("ledger_tab_personal_button")
                     ) {
-                        Text("Personal", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(str("ledger_personal"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
         if (selectedView == "MESS") {
-            // Mess Ledger Summary
+            val pdfSavedMsg = str("pdf_saved")
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("ledger_mess_list"),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
@@ -114,44 +206,113 @@ fun LedgerTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "MESS FINANCIAL STATEMENT",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = CyanGlowLight,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Divider(color = Slate700)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = str("summary"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CyanGlowLight,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = selectedCycle.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            HorizontalDivider(color = Slate700)
 
-                            LedgerLine("Total Recorded Meals", "$totalMeals Meals", TextPrimary)
-                            LedgerLine("Total Market Expenses", "৳${"%.2f".format(totalExpenses)}", RoseGlow)
-                            LedgerLine("Calculated Meal Rate (Expenses ÷ Meals)", "৳${"%.2f".format(mealRate)} / meal", CyanGlowLight, isBold = true)
-                            LedgerLine("Total Member Deposits Received", "৳${"%.2f".format(totalDeposits)}", EmeraldGlowLight)
-                            LedgerLine("Opening Fund Balance", "৳${"%.2f".format(openingFund)}", TextSecondary)
-                            Divider(color = Slate700)
-                            LedgerLine("Current Available Fund Balance", "৳${"%.2f".format(fundBalance)}", if (fundBalance >= 0) EmeraldGlowLight else RoseGlow, isBold = true)
+                            LedgerLine(str("total_meals"), "$totalMeals", TextPrimary)
+                            LedgerLine(str("total_expenses"), "৳${String.format(Locale.US, "%.2f", totalExpenses)}", RoseGlow)
+                            LedgerLine(str("current_meal_rate"), "৳${String.format(Locale.US, "%.2f", mealRate)}", CyanGlowLight, isBold = true)
+                            LedgerLine(str("total_deposits"), "৳${String.format(Locale.US, "%.2f", totalDeposits)}", EmeraldGlowLight)
+                            LedgerLine(str("opening_fund"), "৳${String.format(Locale.US, "%.2f", effectiveOpeningFund)}", TextSecondary)
+                            HorizontalDivider(color = Slate700)
+                            LedgerLine(str("fund_balance"), "৳${String.format(Locale.US, "%.2f", fundBalance)}", if (fundBalance >= 0) EmeraldGlowLight else RoseGlow, isBold = true)
+                        }
+                    }
+                }
+
+                item {
+                    Button(
+                        onClick = {
+                            if (!isExportingMessPdf) {
+                                isExportingMessPdf = true
+                                coroutineScope.launch {
+                                    val res = PdfExportHelper.exportMessLedgerPdf(
+                                        context = context,
+                                        messName = messName,
+                                        totalMeals = totalMeals,
+                                        totalExpenses = totalExpenses,
+                                        mealRate = mealRate,
+                                        totalDeposits = totalDeposits,
+                                        openingFund = effectiveOpeningFund,
+                                        fundBalance = fundBalance,
+                                        members = cycleMembers,
+                                        meals = cycleMeals,
+                                        deposits = cycleDeposits,
+                                        isBengali = bn,
+                                        periodLabel = selectedCycle.label
+                                    )
+                                    isExportingMessPdf = false
+                                    res.onSuccess { exported ->
+                                        topNotification.showSuccess("$pdfSavedMsg (${exported.fileName})")
+                                        PdfExportHelper.openPdfUri(context, exported.uri)
+                                    }.onFailure { err ->
+                                        topNotification.showError(err.localizedMessage ?: "PDF export failed")
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isExportingMessPdf,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CyanGlow,
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ledger_download_mess_pdf_button")
+                    ) {
+                        if (isExportingMessPdf) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(str("generating_pdf"), fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(str("download_mess_pdf"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
                 item {
                     Text(
-                        text = "Member Balances Breakdown",
+                        text = str("member_balances"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                 }
 
-                items(members.filter { it.status == "ACTIVE" }, key = { it.uid }) { m ->
-                    val mMeals = meals.filter { it.memberUid == m.uid }.sumOf { it.totalMeals }
-                    val mDeposits = deposits.filter { it.memberUid == m.uid }.sumOf { it.amount }
+                items(cycleMembers, key = { it.uid }) { m ->
+                    val mMeals = cycleMeals.filter { it.memberUid == m.uid }.sumOf { it.totalMeals }
+                    val mDeposits = activeDeposits.filter { it.memberUid == m.uid }.sumOf { it.amount }
                     val mCost = mMeals * mealRate
                     val net = mDeposits - mCost
+                    val isFormer = m.status != "ACTIVE"
 
                     GlassCard(
                         borderColor = if (net >= 0) EmeraldGlow.copy(alpha = 0.3f) else RoseGlow.copy(alpha = 0.3f),
                         backgroundColor = Slate850,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ledger_member_card_${m.uid}")
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -159,29 +320,53 @@ fun LedgerTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = m.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = m.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (isFormer) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = AmberGlow.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = langState.translateStatus(m.status),
+                                                color = AmberGlow,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    .testTag("ledger_member_status_${m.uid}")
+                                            )
+                                        }
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "$mMeals Meals • Deposited: ৳${"%.2f".format(mDeposits)}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "$mMeals ${str("nav_meal")} • ${str("nav_deposit")}: ৳${String.format(Locale.US, "%.2f", mDeposits)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = TextSecondary
                                 )
                                 Text(
-                                    text = "Meal Cost: ৳${"%.2f".format(mCost)}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "${str("meal_cost")}: ৳${String.format(Locale.US, "%.2f", mCost)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = TextSecondary
                                 )
                             }
 
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = if (net >= 0) "+৳${"%.2f".format(net)}" else "-৳${"%.2f".format(-net)}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = if (net >= 0) "+৳${String.format(Locale.US, "%.2f", net)}" else "-৳${String.format(Locale.US, "%.2f", -net)}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                                     fontWeight = FontWeight.Bold,
                                     color = if (net >= 0) EmeraldGlowLight else RoseGlow
                                 )
@@ -190,7 +375,7 @@ fun LedgerTab(
                                     color = (if (net >= 0) EmeraldGlow else RoseGlow).copy(alpha = 0.2f)
                                 ) {
                                     Text(
-                                        text = if (net >= 0) "Advance" else "Due",
+                                        text = if (net >= 0) str("advance") else str("due"),
                                         color = if (net >= 0) EmeraldGlowLight else RoseGlow,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
@@ -201,26 +386,81 @@ fun LedgerTab(
                         }
                     }
                 }
+
+                if (cycleExpenses.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "${str("market_expenses_list")} (${cycleExpenses.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    }
+
+                    items(cycleExpenses.sortedByDescending { it.date }, key = { "ledger_exp_${it.id}" }) { exp ->
+                        GlassCard(
+                            borderColor = AmberGlow.copy(alpha = 0.25f),
+                            backgroundColor = Slate850,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = exp.description.ifBlank { exp.category },
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${exp.date} • ${exp.category}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Text(
+                                    text = "৳${String.format(Locale.US, "%.2f", exp.amount)}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = AmberGlow,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         } else {
-            // Personal Ledger for active user or selected member
-            val targetUid = currentUserId ?: members.firstOrNull()?.uid ?: ""
-            val member = members.firstOrNull { it.uid == targetUid } ?: members.firstOrNull()
+            // Strictly isolated Personal Ledger for the logged-in user (scoped to selected month/cycle)
+            val targetUid = currentUserId?.takeIf { it.isNotBlank() } ?: ""
+            val member = if (targetUid.isNotBlank()) members.firstOrNull { it.uid == targetUid } else null
+            val displayName = member?.name?.takeIf { it.isNotBlank() }
+                ?: currentUserName.ifBlank { str("member_label") }
 
-            val mMeals = meals.filter { it.memberUid == member?.uid }.sumOf { it.totalMeals }
-            val mDeposits = deposits.filter { it.memberUid == member?.uid }.sumOf { it.amount }
+            val mMeals = if (targetUid.isNotBlank()) cycleMeals.filter { it.memberUid == targetUid }.sumOf { it.totalMeals } else 0.0
+            val myDeposits = if (targetUid.isNotBlank()) activeDeposits.filter { it.memberUid == targetUid } else emptyList()
+            val mDeposits = myDeposits.sumOf { it.amount }
             val mCost = mMeals * mealRate
             val net = mDeposits - mCost
+            val pdfSavedMsg = str("pdf_saved")
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("ledger_personal_list"),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
                     GlassCard(
                         borderColor = EmeraldGlow.copy(alpha = 0.5f),
                         backgroundColor = Slate900.copy(alpha = 0.85f),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("personal_ledger_summary_card")
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(
@@ -228,26 +468,33 @@ fun LedgerTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Column {
+                                    Text(
+                                        text = str("my_summary"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = EmeraldGlowLight,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = selectedCycle.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
                                 Text(
-                                    text = "PERSONAL LEDGER",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = EmeraldGlowLight,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = member?.name ?: "Member",
+                                    text = displayName,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Divider(color = Slate700)
+                            HorizontalDivider(color = Slate700)
 
-                            LedgerLine("My Total Meals Count", "$mMeals Meals", TextPrimary)
-                            LedgerLine("Current Mess Meal Rate", "৳${"%.2f".format(mealRate)}", CyanGlowLight)
-                            LedgerLine("My Total Meal Expense (Meals × Rate)", "৳${"%.2f".format(mCost)}", RoseGlow, isBold = true)
-                            LedgerLine("Total Deposits Handed to Manager", "৳${"%.2f".format(mDeposits)}", EmeraldGlowLight, isBold = true)
-                            Divider(color = Slate700)
+                            LedgerLine(str("my_meals"), "$mMeals", TextPrimary)
+                            LedgerLine(str("current_meal_rate"), "৳${String.format(Locale.US, "%.2f", mealRate)}", CyanGlowLight)
+                            LedgerLine(str("meal_cost"), "৳${String.format(Locale.US, "%.2f", mCost)}", RoseGlow, isBold = true)
+                            LedgerLine(str("deposits_title"), "৳${String.format(Locale.US, "%.2f", mDeposits)}", EmeraldGlowLight, isBold = true)
+                            HorizontalDivider(color = Slate700)
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -255,13 +502,14 @@ fun LedgerTab(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (net >= 0) "Net Advance Balance" else "Outstanding Due Amount",
+                                    text = if (net >= 0) str("advance") else str("due"),
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 15.sp
                                 )
                                 Text(
-                                    text = "৳${"%.2f".format(if (net >= 0) net else -net)}",
+                                    text = "৳${String.format(Locale.US, "%.2f", if (net >= 0) net else -net)}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                                     color = if (net >= 0) EmeraldGlowLight else RoseGlow,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 18.sp
@@ -272,15 +520,66 @@ fun LedgerTab(
                 }
 
                 item {
+                    Button(
+                        onClick = {
+                            if (!isExportingPersonalPdf) {
+                                isExportingPersonalPdf = true
+                                coroutineScope.launch {
+                                    val res = PdfExportHelper.exportPersonalLedgerPdf(
+                                        context = context,
+                                        messName = messName,
+                                        memberName = displayName,
+                                        memberMeals = mMeals,
+                                        mealRate = mealRate,
+                                        mealCost = mCost,
+                                        memberDeposits = mDeposits,
+                                        netBalance = net,
+                                        deposits = myDeposits,
+                                        isBengali = bn,
+                                        periodLabel = selectedCycle.label
+                                    )
+                                    isExportingPersonalPdf = false
+                                    res.onSuccess { exported ->
+                                        topNotification.showSuccess("$pdfSavedMsg (${exported.fileName})")
+                                        PdfExportHelper.openPdfUri(context, exported.uri)
+                                    }.onFailure { err ->
+                                        topNotification.showError(err.localizedMessage ?: "PDF export failed")
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isExportingPersonalPdf,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EmeraldGlow,
+                            contentColor = Color.Black
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ledger_download_personal_pdf_button")
+                    ) {
+                        if (isExportingPersonalPdf) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.Black)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(str("generating_pdf"), fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(str("download_personal_pdf"), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                item {
                     Text(
-                        text = "Recent Transactions for ${member?.name ?: "You"}",
+                        text = str("deposits_title"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                 }
 
-                val myDeposits = deposits.filter { it.memberUid == member?.uid }
                 if (myDeposits.isEmpty()) {
                     item {
                         Surface(
@@ -289,7 +588,7 @@ fun LedgerTab(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "No personal deposits recorded for this member.",
+                                text = str("no_deposits_yet"),
                                 color = TextSecondary,
                                 modifier = Modifier.padding(16.dp)
                             )
@@ -307,11 +606,139 @@ fun LedgerTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(dep.description, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dep.description.ifBlank { str("deposits_title") },
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(dep.date, color = TextSecondary, fontSize = 11.sp)
                                 }
-                                Text("+৳${"%.2f".format(dep.amount)}", color = EmeraldGlowLight, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "+৳${String.format(Locale.US, "%.2f", dep.amount)}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = EmeraldGlowLight,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCyclePickerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showCyclePickerSheet = false },
+            sheetState = sheetState,
+            containerColor = Slate900,
+            modifier = Modifier.testTag("ledger_cycle_picker_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = str("select_month_cycle"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary
+                    )
+                    IconButton(
+                        onClick = { showCyclePickerSheet = false },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = str("close"), tint = TextSecondary)
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(availableCycles, key = { it.startDate }) { cycle ->
+                        val isSelected = cycle.startDate == selectedCycle.startDate
+                        val recordCount = meals.count { MessDateHelper.isDateInCycle(it.date, cycle) } +
+                            expenses.count { MessDateHelper.isDateInCycle(it.date, cycle) } +
+                            deposits.count { !it.deleted && MessDateHelper.isDateInCycle(it.date, cycle) }
+
+                        Surface(
+                            onClick = {
+                                selectedCycleStart = cycle.startDate
+                                showCyclePickerSheet = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) CyanGlow.copy(alpha = 0.16f) else Slate850,
+                            border = BorderStroke(1.dp, if (isSelected) CyanGlowLight else Slate700),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .testTag("ledger_cycle_option_${cycle.startDate}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = cycle.label,
+                                            color = if (isSelected) CyanGlowLight else TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        if (cycle.isCurrent) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = EmeraldGlow.copy(alpha = 0.18f)
+                                            ) {
+                                                Text(
+                                                    text = str("current_cycle_badge"),
+                                                    color = EmeraldGlowLight,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "${MessDateHelper.formatShortDate(cycle.startDate, bn)} → ${MessDateHelper.formatShortDate(cycle.endDate, bn)} • $recordCount ${str("ledger_records_label")}",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = CyanGlowLight,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -336,7 +763,7 @@ private fun LedgerLine(label: String, value: String, valueColor: Color, isBold: 
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             color = valueColor,
             fontWeight = if (isBold) FontWeight.Bold else FontWeight.SemiBold
         )
